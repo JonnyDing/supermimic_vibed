@@ -15,5 +15,9 @@ logs/
 *.mp4
 *.npz
 results/analysis/
+# exported policy, motion and sim2sim trace (deploy/export.py)
+deploy/assets/
 # third-party paper
 *.pdf
+# Newton GL viewer window state
+imgui.ini
