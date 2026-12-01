@@ -36,10 +36,9 @@ Progress and timestamps: [MILESTONES.md](MILESTONES.md).
 | `assets/` | the robot model descriptions that ship with the code: `assets/rp1/` with the MJCF, URDF, calibration, constants and license, plus a `meshes` symlink into `data/` (`tools/sync_robot_assets.py --robot rp1`); the profile reads here first |
 | `supermimic/` | implementation (see below) |
 | `tools/` | setup, asset conversion and syncing, ground-plane cache, tests, benchmark, retargeting, plotting, rendering, failure analysis |
-| `checkpoints/` | a single legacy reference checkpoint from the first reproduction of the paper comparison (policy + world model); the RP1 flow trains its own |
 | `deploy/` | ONNX export and hardware bring-up (`deploy/README.md`); exported artifacts go to the untracked `deploy/assets/` |
 | `logs/<run>/` | not tracked: `train_log.csv`, `eval.csv`, checkpoints, stdout |
-| `results/` | figures and GIFs from the earlier reference run; full videos are rendered locally with `tools/render.py` |
+| `results/` | not tracked; created by `tools/plot.py` / `tools/render.py` output paths |
 
 ## Setup
 
@@ -235,7 +234,7 @@ hyperparameter with the paper comparison; each robot needs its own checkpoints.
 ## Changes
 
 **2026-11-11** — after comparing with the official release (`HybridRobotics/supermimic`), adopted what
-looked sound and verified it on the 40-clip reference run (archived figures in `results/`): acceleration-only world
+looked sound and verified it on the 40-clip reference run: acceleration-only world
 model with analytic integration and a nominal-error-weighted loss (root velocities also supervised);
 strided goal window (~0.9 s lookahead instead of 0.2 s) with the robot-relative reference orientation
 per frame; LayerNorm + GELU in all networks; critic values clamped to the maximum attainable return;
@@ -263,8 +262,6 @@ reachable on the tag `legacy/pre-rebase-main`.
 * Retargeting reads code and the IK mapping template from [GMR](https://github.com/YanjieZe/GMR)
   (MIT); only the LAFAN1 BVH utilities and the mapping configuration are used, GMR's Python
   dependencies are not required.
-* The archived demo GIF shows the reference motions for illustration only and is not covered by
-  this repository's MIT license.
 
 ## License
 

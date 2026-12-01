@@ -90,6 +90,7 @@ def main():
     cam.distance, cam.azimuth, cam.elevation = 3.6, 135.0, -12.0
     font = ImageFont.load_default(size=22) if hasattr(ImageFont, "load_default") else None
     clips = a.clips or names
+    os.makedirs(os.path.dirname(os.path.abspath(a.out)), exist_ok=True)
     ff = subprocess.Popen(
         ["ffmpeg", "-y", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{a.width}x{a.height}", "-r", str(a.fps),
          "-i", "-", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "20", a.out],

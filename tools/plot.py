@@ -152,6 +152,7 @@ def main():
     foot = "Time axis: training time only. Checkpoint evaluations share the GPU with training; intervals overlapping an evaluation are counted at the run's median clean speed (estimate)."
     fig.text(0.008, 0.012, "\n".join(notes + [foot]), fontsize=8, color=INK2, va="bottom", ha="left")
     out = a.out or os.path.join(a.run_dirs[0], "success_curve.png")
+    os.makedirs(os.path.dirname(os.path.abspath(out)), exist_ok=True)
     fig.savefig(out, dpi=140, facecolor=SURF)
     print("wrote", out)
     for n in notes:
