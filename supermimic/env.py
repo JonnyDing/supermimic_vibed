@@ -22,14 +22,14 @@ from isaaclab.utils import configclass, instantiate, replace
 
 from .mdp import MAX_STEP_REWARD, MDP, flatten_state
 from .motion import CONTROL_DT, MotionLib
-from .robot import G1_CFG, G1_JOINT_NAMES, action_scale
+from .active_robot import COM_BODY, JOINT_NAMES, NUM_J, ROBOT_CFG, action_scale
 from .rotations import mat_to_quat, quat_to_mat, so3_exp
 
 
 @configclass
 class TrackingSceneCfg(InteractiveSceneCfg):
     ground = AssetBaseCfg(prim_path="/World/ground", spawn=sim_utils.GroundPlaneCfg())
-    robot = replace(G1_CFG, prim_path="{ENV_REGEX_NS}/Robot")
+    robot = replace(ROBOT_CFG, prim_path="{ENV_REGEX_NS}/Robot")
 
 
 def make_sim(device: str, args) -> SimulationContext:
@@ -41,7 +41,7 @@ def make_sim(device: str, args) -> SimulationContext:
 
 
 class TrackingSim:
-    """Batched G1 motion-tracking simulator.
+    """Batched humanoid motion-tracking simulator.
 
     Must be constructed inside ``launch_simulation(sim_cfg, ...)`` with ``sim_cfg`` from :func:`make_sim`.
     """
@@ -53,7 +53,7 @@ class TrackingSim:
         self.scene = instantiate(TrackingSceneCfg(num_envs=num_envs, env_spacing=0.0, replicate_physics=True))
         self.sim.reset()
         self.robot = self.scene["robot"]
-        assert list(self.robot.joint_names) == G1_JOINT_NAMES, self.robot.joint_names
+        assert list(self.robot.joint_names) == JOINT_NAMES, self.robot.joint_names
         self.N = num_envs
         self.motion, self.mdp, self.gamma = motion, mdp, gamma
         self.eval_mode = eval_mode
@@ -61,11 +61,11 @@ class TrackingSim:
         self.reset_noise = reset_noise and not eval_mode
         dev = self.device
         self.default_q = self.robot.data.default_joint_pos.torch[0].clone()
-        self.alpha = torch.tensor([action_scale(n) for n in G1_JOINT_NAMES], device=dev)
-        self.torso_id = self.robot.find_bodies("torso_link")[0][0]
+        self.alpha = torch.tensor([action_scale(n) for n in JOINT_NAMES], device=dev)
+        self.torso_id = self.robot.find_bodies(COM_BODY)[0][0]
 
-        # ---- sim context xi = [friction, joint offsets(29), torso com offset(3)] ----
-        self.xi = torch.zeros(self.N, 33, device=dev)
+        # ---- sim context xi = [friction, joint offsets, torso com offset(3)] ----
+        self.xi = torch.zeros(self.N, NUM_J + 4, device=dev)
         self._setup_friction()
         if eval_mode:
             self.xi[:, 0] = 1.0
@@ -79,7 +79,7 @@ class TrackingSim:
                 ),
                 -1,
             )
-            self.xi[:, 30:33] = com
+            self.xi[:, 1 + NUM_J:] = com
             default_com = self.robot.data.body_com_pose_b.torch[:, self.torso_id, :3].clone()
             self.robot.set_coms_index(coms=(default_com + com).unsqueeze(1), body_ids=[self.torso_id])
         self._apply_friction()
@@ -87,7 +87,7 @@ class TrackingSim:
         # ---- episode bookkeeping ----
         self.f = torch.zeros(self.N, dtype=torch.long, device=dev)
         self.ep_step = torch.zeros(self.N, dtype=torch.long, device=dev)
-        self.a_prev = torch.zeros(self.N, 29, device=dev)
+        self.a_prev = torch.zeros(self.N, NUM_J, device=dev)
         self.start_bin = torch.zeros(self.N, dtype=torch.long, device=dev)
         self.ep_disc_ret = torch.zeros(self.N, device=dev)
         self.ep_ret = torch.zeros(self.N, device=dev)
@@ -132,6 +132,7 @@ class TrackingSim:
         start = m.bin_start[bins]
         end = torch.minimum(start + 50, m.clip_end[m.bin_clip[bins]])  # keep >= 1 step before the clip end
         f = start + (torch.rand(n, device=self.device) * (end - start).float()).long()
+        f = torch.minimum(f, m.clip_end[m.bin_clip[bins]] - 1)
         return f, bins
 
     def reset(self, env_ids: torch.Tensor, frames: torch.Tensor | None = None):
@@ -175,7 +176,7 @@ class TrackingSim:
         self.ep_disc_ret[env_ids] = 0.0
         self.ep_ret[env_ids] = 0.0
         if not self.eval_mode:
-            self.xi[env_ids, 1:30] = torch.empty(n, 29, device=dev).uniform_(-0.01, 0.01)
+            self.xi[env_ids, 1:1 + NUM_J] = torch.empty(n, NUM_J, device=dev).uniform_(-0.01, 0.01)
         self.scene.reset(env_ids)
 
     def refresh(self):
@@ -190,7 +191,7 @@ class TrackingSim:
         xi = self.xi.clone()
         a_prev = self.a_prev.clone()
         ep_step = self.ep_step.clone()
-        target = self.default_q + xi[:, 1:30] + self.alpha * a
+        target = self.default_q + xi[:, 1:1 + NUM_J] + self.alpha * a
         self.robot.set_joint_position_target_index(target=target)
         self.scene.write_data_to_sim()
         self.sim.step(render=False)

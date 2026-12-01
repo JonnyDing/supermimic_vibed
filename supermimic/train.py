@@ -8,11 +8,13 @@ import math
 import os
 import sys
 import time
+from pathlib import Path
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, REPO)
 
 from isaaclab.app import add_launcher_args, launch_simulation
+from supermimic.robot_registry import add_robot_arg, check_robot, motion_dir, select
 
 parser = argparse.ArgumentParser()
 parser.add_argument("--num_envs", type=int, default=4096)
@@ -37,26 +39,39 @@ parser.add_argument("--warmup_steps", type=int, default=64, help="sim steps befo
 parser.add_argument("--wm_only_iters", type=int, default=500, help="world-model-only iterations at the start")
 parser.add_argument("--lr_decay_iters", type=int, default=250_000)
 parser.add_argument("--ckpt_every", type=int, default=2000)
+parser.add_argument("--snapshot_every", type=int, help="interval for numbered evaluation checkpoints (default: --ckpt_every)")
 parser.add_argument("--log_every", type=int, default=50)
-parser.add_argument("--motion_dir", type=str, default=os.path.join(REPO, "data", "lafan1_g1"))
+add_robot_arg(parser)
+parser.add_argument("--motion_dir", type=str, help="reference CSVs (default: data/lafan1_<robot>)")
 parser.add_argument("--log_dir", type=str, default=os.path.join(REPO, "logs", "run"))
 parser.add_argument("--seed", type=int, default=0)
 parser.add_argument("--resume", type=str, default=None)
 parser.add_argument("--amp", type=str, default="bf16", choices=["none", "bf16"], help="autocast dtype for MLP matmuls")
 add_launcher_args(parser)
 args = parser.parse_args()
+if args.snapshot_every is None:
+    args.snapshot_every = args.ckpt_every
+if args.ckpt_every < 1 or args.snapshot_every < 1 or args.snapshot_every % args.ckpt_every:
+    parser.error("--snapshot_every must be a positive multiple of --ckpt_every")
+# The robot must be chosen before supermimic.active_robot is first imported below.
+args.robot = select(args.robot)
+args.motion_dir = args.motion_dir or motion_dir(args.robot)
+if os.path.realpath(args.motion_dir) != os.path.realpath(motion_dir(args.robot)):
+    print(f"[info] --motion_dir {args.motion_dir} is not the default library of robot '{args.robot}' "
+          f"({motion_dir(args.robot)}); its references must be retargeted to that robot.", flush=True)
 
 import torch
 import torch.nn as nn
 
+from supermimic.checkpoint import save_checkpoint
 from supermimic.buffer import ReplayBuffer
 from supermimic.env import TrackingSim, make_sim
-from supermimic.kinematics import G1Kinematics
+from supermimic.kinematics import RobotKinematics
 from supermimic.mdp import CRITIC_EXTRA, INV_DIM, MDP, OBS_DIM, invariant_features, normalize_xi, unflatten_state
 from supermimic.motion import MotionLib
 import supermimic.networks as networks
 from supermimic.networks import Critic, Policy, WorldModel
-from supermimic.robot import default_joint_pos_list
+from supermimic.active_robot import GOAL_FRAME_DIM, NUM_J, default_joint_pos_list
 
 torch.backends.cuda.matmul.allow_tf32 = True
 torch.backends.cudnn.allow_tf32 = True
@@ -66,11 +81,11 @@ dev = "cuda:0"
 os.makedirs(args.log_dir, exist_ok=True)
 json.dump(vars(args), open(os.path.join(args.log_dir, "args.json"), "w"), indent=2)
 
-kin = G1Kinematics(dev)
+kin = RobotKinematics(dev)
 motion = MotionLib.from_dir(args.motion_dir, kin, dev)
 mdp = MDP(kin, motion, torch.tensor(default_joint_pos_list(), device=dev))
 K, Hh, HZ = args.goal_frames, args.hist, args.horizon
-GOAL_DIM = 73 * K
+GOAL_DIM = GOAL_FRAME_DIM * K
 CRITIC_IN = INV_DIM + CRITIC_EXTRA + GOAL_DIM
 
 wm = WorldModel().to(dev)
@@ -81,15 +96,18 @@ opt_pi = torch.optim.Adam(pi.parameters(), lr=args.lr, betas=(0.9, 0.95))
 opt_v = torch.optim.Adam(critic.parameters(), lr=args.lr)
 start_it, wall_offset, sim_steps = 0, 0.0, 0
 if args.resume:
-    ck = torch.load(args.resume, map_location=dev)
+    ck = torch.load(args.resume, map_location="cpu")
+    check_robot(ck.get("args"), args.robot, f"Resume checkpoint {args.resume}")
     wm.load_state_dict(ck["wm"]), pi.load_state_dict(ck["pi"]), critic.load_state_dict(ck["critic"])
     opt_wm.load_state_dict(ck["opt_wm"]), opt_pi.load_state_dict(ck["opt_pi"]), opt_v.load_state_dict(ck["opt_v"])
     start_it, wall_offset, sim_steps = ck["iteration"], ck["wall_time"], ck["sim_steps"]
+    del ck
+    print(f"Resuming from iteration {start_it} at {sim_steps} simulator steps", flush=True)
 
 
 # per-component floors on the error normalization (pos, rot, lin vel, ang vel, q, qd increments)
 ERR_FLOOR = torch.cat((torch.full((3,), 3e-3), torch.full((3,), 5e-3), torch.full((3,), 2e-2), torch.full((3,), 5e-2),
-                       torch.full((29,), 3e-3), torch.full((29,), 5e-2))).to(dev)  # fmt: skip
+                       torch.full((NUM_J,), 3e-3), torch.full((NUM_J,), 5e-2))).to(dev)  # fmt: skip
 
 
 def _wm_rollout(s, a, xi):
@@ -290,10 +308,10 @@ with launch_simulation(sim_cfg, args):
                 stats["done"].append(out["done"].float().sum())
 
     stats = {"r": [], "ep_len": [], "ep_ret": [], "term": [], "done": []}
-    if start_it == 0:
-        collect(args.warmup_steps, stats)
+    # The replay buffer starts empty even when model and optimizer states are restored.
+    collect(max(args.warmup_steps, args.wm_window), stats)
     log_f = open(os.path.join(args.log_dir, "train_log.csv"), "a")
-    if start_it == 0:
+    if log_f.tell() == 0:
         log_f.write("iteration,wall_h,sim_steps,wm_loss,wm_err8,pi_loss,v_loss,imag_rew,pi_gradnorm,imag_survival,sim_rew,ep_len,ep_ret_norm,term_frac,it_per_s,lr\n")
     t_start = time.time() - wall_offset
     t_log = time.time()
@@ -343,10 +361,8 @@ with launch_simulation(sim_cfg, args):
                   "opt_pi": opt_pi.state_dict(), "opt_v": opt_v.state_dict(), "iteration": it + 1,
                   "wall_time": time.time() - t_start, "sim_steps": sim_steps, "args": vars(args),
                   "saved_at": time.strftime("%Y-%m-%d %H:%M:%S")}  # fmt: skip
-            last = os.path.join(args.log_dir, "last.pt")
-            torch.save(ck, last + ".tmp")
-            os.replace(last + ".tmp", last)
+            save_checkpoint(ck, Path(args.log_dir) / "last.pt")
+            if (it + 1) % args.snapshot_every and it + 1 != args.iterations:
+                continue
             small = {k: ck[k] for k in ("pi", "wm", "iteration", "wall_time", "sim_steps", "args", "saved_at")}
-            path = os.path.join(args.log_dir, f"ckpt_{it + 1:06d}.pt")
-            torch.save(small, path + ".tmp")
-            os.replace(path + ".tmp", path)
+            save_checkpoint(small, Path(args.log_dir) / f"ckpt_{it + 1:06d}.pt")

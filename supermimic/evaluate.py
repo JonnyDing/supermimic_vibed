@@ -4,7 +4,12 @@ Each motion plays once from its first frame with friction 1.0, no domain randomi
 observation or action noise. A motion fails if the rollout triggers the training termination.
 Normalized return is the undiscounted reward sum divided by its maximum attainable value.
 
-Run as a watcher: ``python supermimic/evaluate.py --run_dir logs/<run> --watch``.
+    python supermimic/evaluate.py --robot g1  --ckpt logs/lafan1_main/ckpt_014000.pt --motion dance1_subject1 --visualizer newton_gl
+    python supermimic/evaluate.py --robot rp1 --run_dir logs/rp1_lafan1_resume120000 --watch
+
+Run as a watcher: add ``--watch`` to a ``--run_dir``. ``--robot`` selects the checkpoint shape, the
+motion library (data/lafan1_<robot>) and the robot profile; the two robots' checkpoints are not
+interchangeable.
 """
 
 from __future__ import annotations
@@ -19,32 +24,50 @@ import time
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, REPO)
 from isaaclab.app import add_launcher_args, launch_simulation
+from supermimic.robot_registry import add_robot_arg, check_robot, motion_dir, select
 
 parser = argparse.ArgumentParser()
-parser.add_argument("--run_dir", type=str, required=True)
+parser.add_argument("--run_dir", type=str)
 parser.add_argument("--watch", action="store_true")
 parser.add_argument("--ckpt", type=str, default=None, help="evaluate one checkpoint")
 parser.add_argument("--record", type=str, default=None, help="save trajectories (npz) for rendering")
-parser.add_argument("--motion_dir", type=str, default=os.path.join(REPO, "data", "lafan1_g1"))
+add_robot_arg(parser)
+parser.add_argument("--motion_dir", type=str, help="reference CSVs (default: data/lafan1_<robot>)")
+parser.add_argument("--motion", help="play one clip by CSV stem with --ckpt")
 parser.add_argument("--every", type=int, default=1, help="evaluate every n-th checkpoint")
 add_launcher_args(parser)
 args = parser.parse_args()
+if not args.ckpt and not args.run_dir:
+    parser.error("provide --ckpt or --run_dir")
+if args.motion and not args.ckpt:
+    parser.error("--motion requires --ckpt")
+# The robot must be chosen before supermimic.active_robot is first imported below.
+args.robot = select(args.robot)
+args.motion_dir = args.motion_dir or motion_dir(args.robot)
+if args.run_dir and os.path.exists(os.path.join(args.run_dir, "args.json")):
+    check_robot(json.load(open(os.path.join(args.run_dir, "args.json"))), args.robot, f"Run {args.run_dir}")
 
 import numpy as np
 import torch
 
 import supermimic.networks as networks
 from supermimic.env import TrackingSim, make_sim
-from supermimic.kinematics import G1Kinematics
+from supermimic.kinematics import RobotKinematics
 from supermimic.mdp import MAX_STEP_REWARD, OBS_DIM, MDP
-from supermimic.motion import MotionLib
+from supermimic.motion import CONTROL_DT, MotionLib
 from supermimic.networks import Policy
-from supermimic.robot import default_joint_pos_list
+from supermimic.active_robot import GOAL_FRAME_DIM, NAME, NUM_J, default_joint_pos_list
 
 torch.backends.cuda.matmul.allow_tf32 = True
 dev = "cuda:0"
-kin = G1Kinematics(dev)
-motion = MotionLib.from_dir(args.motion_dir, kin, dev)
+kin = RobotKinematics(dev)
+if args.motion:
+    clip = os.path.join(args.motion_dir, args.motion + ".csv")
+    if not os.path.isfile(clip):
+        parser.error(f"motion file does not exist: {clip}")
+    motion = MotionLib([clip], kin, dev)
+else:
+    motion = MotionLib.from_dir(args.motion_dir, kin, dev)
 mdp = MDP(kin, motion, torch.tensor(default_joint_pos_list(), device=dev))
 C = len(motion.names)
 
@@ -54,7 +77,7 @@ def evaluate(env: TrackingSim, ck: dict, record: str | None = None) -> dict:
     a_ = ck["args"]
     K, Hh = a_["goal_frames"], a_["hist"]
     networks.AMP_DTYPE = torch.bfloat16 if a_.get("amp", "none") == "bf16" else None
-    pi = Policy(OBS_DIM, 73 * K, hist=Hh).to(dev)
+    pi = Policy(OBS_DIM, GOAL_FRAME_DIM * K, hist=Hh).to(dev)
     pi.load_state_dict(ck["pi"])
     pi.eval()
     ids = torch.arange(C, device=dev)
@@ -64,9 +87,12 @@ def evaluate(env: TrackingSim, ck: dict, record: str | None = None) -> dict:
     clip_end = motion.clip_end.clone()
     ret = torch.zeros(C, device=dev)
     steps = torch.zeros(C, device=dev)
+    fail_height = torch.zeros(C, device=dev)
+    fail_tilt = torch.zeros(C, device=dev)
     hist = None
     traj = {"root_p": [], "root_quat": [], "q": [], "f": [], "alive": []}
     while not bool(env.done_eval.all()):
+        frame_start = time.monotonic()
         S = env.state()
         o = mdp.obs(S, env.a_prev, env.xi, env.f)
         hist = o.unsqueeze(1).repeat(1, Hh, 1) if hist is None else torch.cat((hist[:, 1:], o.unsqueeze(1)), 1)
@@ -78,6 +104,20 @@ def evaluate(env: TrackingSim, ck: dict, record: str | None = None) -> dict:
             traj["root_p"].append(S[0].cpu()), traj["root_quat"].append(mat_to_quat(S[1]).cpu())
             traj["q"].append(S[4].cpu()), traj["f"].append(env.f.cpu()), traj["alive"].append(alive.cpu())
         out = env.step(a)
+        if torch.any(out["term"] & alive):
+            # Compare to the same next reference frame as MDP.termination.
+            failed_now = out["term"] & alive
+            p, R, *_ = env.state()
+            fail_height[failed_now] = (p[:, 2] - motion.root_p[env.f, 2]).abs()[failed_now]
+            fail_tilt[failed_now] = (R[:, 2, 2] - motion.root_R[env.f, 2, 2]).abs()[failed_now]
+        if env.sim.visualizers:
+            if not env.sim.is_running():
+                raise SystemExit(0)
+            if args.motion:
+                x, y, z = S[0][0].tolist()
+                env.sim.set_camera_view((x + 2.3, y - 2.3, z + 1.0), (x, y, z))
+            env.sim.render()
+            time.sleep(max(0, CONTROL_DT - (time.monotonic() - frame_start)))
         ret += torch.where(alive, out["r"], 0.0)
         steps += alive.float()
         env.f = torch.minimum(env.f, clip_end - 1)  # finished clips keep stepping; keep f+1 in range
@@ -87,10 +127,18 @@ def evaluate(env: TrackingSim, ck: dict, record: str | None = None) -> dict:
         "norm_return_framew": (ret.sum() / ((motion.clip_len - 1).sum() * MAX_STEP_REWARD)).item(),
         "n_failed": int(env.failed_eval.sum().item()),
         "failed": [motion.names[i] for i in env.failed_eval.nonzero().flatten().tolist()],
+        "failure_details": {
+            motion.names[i]: {"seconds": round(steps[i].item() * CONTROL_DT, 2),
+                              "height_error_m": round(fail_height[i].item(), 3),
+                              "tilt_cos_error": round(fail_tilt[i].item(), 3)}
+            for i in env.failed_eval.nonzero().flatten().tolist()
+        },
         "per_clip": {motion.names[i]: round(norm[i].item(), 4) for i in range(C)},
+        "robot": NAME, "motion_dir": args.motion_dir, "n_clips": C,
     }
     if record:
-        np.savez_compressed(record, names=np.array(motion.names), **{k: torch.stack(v).numpy() for k, v in traj.items()},
+        np.savez_compressed(record, names=np.array(motion.names), robot=np.array(NAME), nj=NUM_J,
+                            **{k: torch.stack(v).numpy() for k, v in traj.items()},
                             ref_root_p=motion.root_p.cpu().numpy(), ref_root_R=motion.root_R.cpu().numpy(), ref_q=motion.q.cpu().numpy(),
                             clip_start=motion.clip_start.cpu().numpy(), clip_len=motion.clip_len.cpu().numpy())  # fmt: skip
     return res
@@ -100,7 +148,8 @@ sim_cfg = make_sim(dev, args)
 with launch_simulation(sim_cfg, args):
     env = TrackingSim(sim_cfg, C, motion, mdp, eval_mode=True)
     if args.ckpt:
-        ck = torch.load(args.ckpt, map_location=dev)
+        ck = torch.load(args.ckpt, map_location="cpu")
+        check_robot(ck.get("args"), args.robot, f"Checkpoint {args.ckpt}")
         res = evaluate(env, ck, args.record)
         print(json.dumps({k: v for k, v in res.items() if k != "per_clip"}, indent=1))
         sys.exit(0)
@@ -117,6 +166,7 @@ with launch_simulation(sim_cfg, args):
         for c in todo:
             it = int(os.path.basename(c)[5:11])
             ck = torch.load(c, map_location=dev)
+            check_robot(ck.get("args"), args.robot, f"Checkpoint {c}")
             t0 = time.time()
             res = evaluate(env, ck)
             line = f"{it},{ck['wall_time'] / 3600:.4f},{ck['saved_at']},{time.strftime('%Y-%m-%d %H:%M:%S')},{res['norm_return']:.4f},{res['norm_return_framew']:.4f},{res['n_failed']},{'|'.join(res['failed'])}\n"

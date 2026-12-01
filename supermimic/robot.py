@@ -13,11 +13,13 @@ import isaaclab.sim as sim_utils
 from isaaclab.actuators import ImplicitActuatorCfg
 from isaaclab.assets import ArticulationCfg
 
-DATA_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data")
-URDF_PATH = os.path.join(DATA_DIR, "g1_description", "g1_29dof_rev_1_0.urdf")
-MJCF_PATH = os.path.join(DATA_DIR, "g1_description", "g1_29dof.xml")
-USD_DIR = os.path.join(DATA_DIR, "g1_usd")
-USD_PATH = os.path.join(USD_DIR, "g1_29dof", "g1_29dof.usda")
+from .robot_registry import motion_dir, mjcf_path, urdf_path, usd_path
+
+NAME = "g1"
+MJCF_PATH = mjcf_path(NAME)  # assets/g1/ when vendored there, else data/g1_description/ (tools/sync_robot_assets.py)
+URDF_PATH = urdf_path(NAME)
+USD_PATH = usd_path(NAME)  # data/g1_usd/<mjcf stem>/<mjcf stem>.usda, written by tools/mjcf_to_usd.py
+MOTION_DIR = motion_dir(NAME)
 
 ARMATURE_5020 = 0.003609725
 ARMATURE_7520_14 = 0.010177520
@@ -57,6 +59,8 @@ TRACKED_BODIES = [
     "right_shoulder_roll_link", "right_elbow_link", "right_wrist_yaw_link",
 ]  # fmt: skip
 
+COM_BODY = "torso_link"  # the body the sim state and observations are expressed in
+
 # Per-joint (effort limit, velocity limit, armature) by motor type.
 _M5020 = (25.0, 37.0, ARMATURE_5020)
 _M4010 = (5.0, 22.0, ARMATURE_4010)
@@ -88,6 +92,12 @@ def motor_of(joint_name: str) -> tuple[float, float, float]:
 def action_scale(joint_name: str) -> float:
     effort, _, arm = motor_of(joint_name)
     return 0.25 * effort / _kp(arm)
+
+
+def motor_params(joint_name: str) -> tuple[float, float, float, float]:
+    """(kp, kd, effort limit, armature) of a joint, the profile contract every robot exports."""
+    effort, _, arm = motor_of(joint_name)
+    return _kp(arm), _kd(arm), effort, arm
 
 
 DEFAULT_JOINT_POS = {
@@ -144,3 +154,8 @@ G1_CFG = ArticulationCfg(
     soft_joint_pos_limit_factor=0.9,
     actuators=_actuators(),
 )
+
+# The robot-profile names of supermimic/robot_registry.py. The G1 profile predates the registry and kept
+# its G1_* names for existing importers (deploy/, tools/); these aliases are what active_robot.py reads.
+ROBOT_CFG = G1_CFG
+JOINT_NAMES = G1_JOINT_NAMES
