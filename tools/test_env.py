@@ -1,4 +1,4 @@
-"""Check FK vs simulator, state round-trip, and reward on reference playback."""
+"""Check FK vs simulator, state round-trip, and reward on reference playback (one robot: --robot)."""
 
 import argparse
 import os
@@ -7,25 +7,32 @@ import time
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 from isaaclab.app import add_launcher_args, launch_simulation
+from supermimic.robot_registry import add_robot_arg, motion_dir, select
 
 parser = argparse.ArgumentParser()
 parser.add_argument("--num_envs", type=int, default=64)
+add_robot_arg(parser)
+parser.add_argument("--motion_dir", type=str, help="reference CSVs (default: data/lafan1_<robot>)")
 add_launcher_args(parser)
 args = parser.parse_args()
+# The robot must be chosen before supermimic.active_robot is imported below.
+args.robot = select(args.robot)
+args.motion_dir = args.motion_dir or motion_dir(args.robot)
 
 import torch
 
 from supermimic.env import TrackingSim, make_sim
-from supermimic.kinematics import G1Kinematics
+from supermimic.active_robot import JOINT_NAMES, TRACKED_BODIES, default_joint_pos_list
+from supermimic.kinematics import RobotKinematics
 from supermimic.mdp import MDP
 from supermimic.motion import MotionLib
-from supermimic.robot import TRACKED_BODIES, default_joint_pos_list
 from supermimic.rotations import quat_to_mat, rot_angle_sq
 
 dev = "cuda:0"
-kin = G1Kinematics(dev)
+kin = RobotKinematics(dev)
 t0 = time.time()
-motion = MotionLib.from_dir(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "data", "lafan1_g1"), kin, dev)
+motion = MotionLib.from_dir(args.motion_dir, kin, dev)
+print(f"robot {args.robot}: {len(JOINT_NAMES)} joints, {len(TRACKED_BODIES)} tracked bodies, {args.motion_dir}")
 print(f"motion: {len(motion.names)} clips, {motion.num_frames} frames ({motion.num_frames * 0.02 / 3600:.2f} h), bins {motion.num_bins}, load {time.time() - t0:.1f}s")
 mdp = MDP(kin, motion, torch.tensor(default_joint_pos_list(), device=dev))
 sim_cfg = make_sim(dev, args)

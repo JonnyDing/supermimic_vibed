@@ -9,11 +9,15 @@ Usage: python tools/plot.py logs/run_a [logs/run_b ...] [--labels A B] --out res
 
 import argparse
 import csv
-import glob
+import json
 import os
 import re
 import statistics
+import sys
 import time
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from supermimic.robot_registry import DEFAULT, motion_dir
 
 import matplotlib
 
@@ -23,6 +27,16 @@ import matplotlib.pyplot as plt
 SERIES = ["#2a78d6", "#eb6834", "#1baf7a", "#eda100"]
 INK, INK2, GRID, SURF = "#0b0b0b", "#52514e", "#e4e3df", "#fcfcfb"
 REF = "#8a8984"
+
+
+def run_meta(run_dir):
+    """(robot, clip count) recorded by train.py in <run_dir>/args.json, falling back to the motion_dir listing."""
+    args_path = os.path.join(run_dir, "args.json")
+    ra = json.load(open(args_path)) if os.path.exists(args_path) else {}
+    robot = ra.get("robot") or DEFAULT
+    md = ra.get("motion_dir") or motion_dir(robot)
+    n = len([f for f in os.listdir(md) if f.endswith(".csv")]) if os.path.isdir(md) else 0
+    return robot, n
 
 
 def read(path):
@@ -91,13 +105,20 @@ def main():
     a = ap.parse_args()
     labels = a.labels or [os.path.basename(os.path.normpath(d)) for d in a.run_dirs]
     runs = [load_run(d) for d in a.run_dirs]
+    meta = [run_meta(d) for d in a.run_dirs]
+    for d, (robot, n) in zip(a.run_dirs, meta):
+        print(f"{d}: robot {robot}, {n} clips")
+    clips = max((n for _, n in meta), default=0) or 40
+
     fig, axes = plt.subplots(1, 3, figsize=(15, 4.6), facecolor=SURF)
-    style(axes[0], "(a) Evaluation normalized return, 40 LAFAN1 clips", "normalized return")
-    style(axes[1], "(b) Failed clips in evaluation (of 40)", "clips terminated early")
+    style(axes[0], f"(a) Evaluation normalized return, {clips} LAFAN1 clips", "normalized return")
+    style(axes[1], "(b) Failed clips in evaluation (per run's clip count)", "clips terminated early")
     style(axes[2], "(c) Training-episode normalized return", "mean normalized return per episode")
     notes = []
-    for run, label, color in zip(runs, labels, SERIES):
+    for run, label, color, (robot, n) in zip(runs, labels, SERIES, meta):
         ev, tr = run["ev"], run["tr"]
+        nclips = n or clips
+
         if ev:
             x = [run["hours_at"](int(r["iteration"])) for r in ev]
             y = [float(r["norm_return"]) for r in ev]
@@ -110,7 +131,7 @@ def main():
             zero = next((i for i, v in enumerate(nf) if v == 0), None)
             note = f"{label}: "
             note += f"return {a.target} at {x[hit]:.2f} h (it {ev[hit]['iteration']})" if hit is not None else f"return {a.target} not reached"
-            note += f"; 0/40 failed at {x[zero]:.2f} h (it {ev[zero]['iteration']})" if zero is not None else "; 0/40 failed not reached"
+            note += f"; 0/{nclips} failed at {x[zero]:.2f} h (it {ev[zero]['iteration']})" if zero is not None else f"; 0/{nclips} failed not reached"
             note += f"; {run['deducted_h'] * 60:.0f} min of evaluation overhead deducted"
             notes.append(note)
         if tr:
@@ -122,7 +143,7 @@ def main():
     axes[0].text(0.01, a.target + 0.012, f"target {a.target} (paper Fig. 4a: reached at 1.2 h on an H100)",
                  transform=axes[0].get_yaxis_transform(), fontsize=8, color=INK2)  # fmt: skip
     axes[0].set_ylim(0, 1)
-    axes[1].set_ylim(-0.5, 40.5)
+    axes[1].set_ylim(-0.5, clips + 0.5)
     axes[2].set_ylim(0, 1)
     if len(runs) > 1:
         for ax in axes:
