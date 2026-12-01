@@ -259,24 +259,29 @@ Copyright (c) 2026 ETH Zurich, Chong Zhang.
 
 ### RoboParty RP1 (28 DoF)
 
-Train on the local RP1 LAFAN1 library with the SuperMimic Python environment and a CUDA GPU.
+Train on the local RP1 LAFAN1 library with the SuperMimic Python environment and a CUDA GPU. Start new
+runs in a **fresh log directory**: the existing `logs/rp1_lafan1` and `logs/rp1_lafan1_resume120000` runs
+predate the acceleration-only-world-model + strided-goal rebase, and this branch refuses their checkpoints
+with an explicit error. They stay reachable on the `legacy/pre-rebase-main` tag — on that branch, checkpoint
+`026000` of `rp1_lafan1` tracked all 12 walking clips from frame zero.
 
 ```bash
-python supermimic/train.py --robot rp1 --log_dir logs/rp1_lafan1
-python supermimic/evaluate.py --robot rp1 --run_dir logs/rp1_lafan1 --watch
+python supermimic/train.py --robot rp1 --log_dir logs/rp1_lafan1_v2
+python supermimic/evaluate.py --robot rp1 --run_dir logs/rp1_lafan1_v2 --watch
 ```
 
-For walking playback on this run, checkpoint `026000` completed all 12 walking clips from frame zero. To watch one clip live during the eval rollout, attach the Newton viewer (works like the G1 flow):
+To watch one clip live during the eval rollout, attach the Newton viewer (works like the G1 flow; `XXXXXX`
+is the iteration of a saved checkpoint of this run):
 
 ```bash
-python supermimic/evaluate.py --robot rp1 --ckpt logs/rp1_lafan1/ckpt_026000.pt --motion walk1_subject1 --visualizer newton_gl
+python supermimic/evaluate.py --robot rp1 --ckpt logs/rp1_lafan1_v2/ckpt_XXXXXX.pt --motion walk1_subject1 --visualizer newton_gl
 ```
 
 Everything else takes the same flag; `data/lafan1_rp1` holds 77 clips, so an eval pass is `--run_dir`
 (or `--motion_dir` with a directory of selected CSVs for a subset):
 
 ```bash
-CK=logs/rp1_lafan1_resume120000/ckpt_320000.pt
+CK=logs/rp1_lafan1_v2/ckpt_XXXXXX.pt
 python supermimic/evaluate.py --robot rp1 --ckpt "$CK"                      # all 77 clips, JSON metrics
 python tools/sim2sim_newton.py --robot rp1 --ckpt "$CK" --motion walk1_subject1    # standalone Newton, no Isaac Lab
 python tools/test_env.py --robot rp1                                        # FK vs simulator

@@ -6,9 +6,12 @@ from Newton's CollisionPipeline. Env i tracks clip i % <clips of that robot> wit
 supermimic/evaluate.py (each clip once from frame 0, friction 1.0, no noise, deterministic; failure =
 training termination), so norm_return / n_failed compare to eval.csv.
 
-    python tools/sim2sim_newton.py --robot g1  --ckpt logs/lafan1_main/ckpt_014000.pt --headless
-    python tools/sim2sim_newton.py --robot g1  --ckpt logs/lafan1_main/ckpt_014000.pt --motion dance1_subject1
-    python tools/sim2sim_newton.py --robot rp1 --ckpt logs/rp1_lafan1_resume120000/ckpt_320000.pt --motion walk1_subject1
+    python tools/sim2sim_newton.py --robot g1  --ckpt logs/<run>/ckpt_XXXXXX.pt --headless
+    python tools/sim2sim_newton.py --robot g1  --ckpt logs/<run>/ckpt_XXXXXX.pt --motion dance1_subject1
+    python tools/sim2sim_newton.py --robot rp1 --ckpt logs/rp1_lafan1_v2/ckpt_XXXXXX.pt --motion walk1_subject1
+
+Checkpoints must be from this architecture; the pre-rebase runs under logs/ exit with an explicit error
+(the legacy tag ``legacy/pre-rebase-main`` still loads them).
 """
 
 from __future__ import annotations

@@ -4,12 +4,14 @@ Each motion plays once from its first frame with friction 1.0, no domain randomi
 observation or action noise. A motion fails if the rollout triggers the training termination.
 Normalized return is the undiscounted reward sum divided by its maximum attainable value.
 
-    python supermimic/evaluate.py --robot g1  --ckpt logs/lafan1_main/ckpt_014000.pt --motion dance1_subject1 --visualizer newton_gl
-    python supermimic/evaluate.py --robot rp1 --run_dir logs/rp1_lafan1_resume120000 --watch
+    python supermimic/evaluate.py --robot g1  --ckpt logs/<run>/ckpt_XXXXXX.pt --motion dance1_subject1 --visualizer newton_gl
+    python supermimic/evaluate.py --robot rp1 --run_dir logs/rp1_lafan1_v2 --watch
 
 Run as a watcher: add ``--watch`` to a ``--run_dir``. ``--robot`` selects the checkpoint shape, the
 motion library (data/lafan1_<robot>) and the robot profile; the two robots' checkpoints are not
-interchangeable.
+interchangeable. ``XXXXXX`` stands for a checkpoint of *this* architecture: pre-rebase runs (no strided
+goal, non-acceleration world model) exit with an explicit error here — evaluate them on the
+``legacy/pre-rebase-main`` tag.
 """
 
 from __future__ import annotations
