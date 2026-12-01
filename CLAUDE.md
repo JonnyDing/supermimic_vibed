@@ -43,7 +43,7 @@ python deploy/export.py --robot g1 --ckpt logs/<run>/ckpt_014000.pt --clip dance
 <sim2real python> deploy/verify.py --policy deploy/assets/policy.onnx --motion deploy/assets/<clip>.npz --trace deploy/assets/<clip>_trace.npz
 <sim2real python> deploy/deploy_g1.py --net <iface> --policy deploy/assets/policy.onnx --motion deploy/assets/<clip>.npz   # on the robot
 ```
-See `deploy/README.md` for the robot procedure, remote buttons (B = emergency stop in every phase; all stops raise `Stop` and end in `damp()`) and the expected `verify.py` output (deploy vs fp32 policy ~1e-5; sim2sim itself runs bf16). `export.py --robot rp1` writes RP1 artifacts (obs 96, goal 710, 28 actions), but `deploy_g1.py`/`verify.py` are Unitree-specific: RP1 hardware needs its own controller.
+See `deploy/README.md` for the robot procedure, remote buttons (B = emergency stop in every phase; all stops raise `Stop` and end in `damp()`) and the expected `verify.py` output (deploy vs fp32 policy ~1e-5; sim2sim itself runs bf16). `export.py --robot rp1` writes RP1 artifacts (obs 90, goal 710, 28 actions), but `deploy_g1.py`/`verify.py` are Unitree-specific: RP1 hardware needs its own controller.
 
 There is no pytest suite: `tools/test_env.py` and `deploy/verify.py` are the checks, run directly. All `train.py` hyperparameters are argparse flags at the top of `supermimic/train.py`.
 
@@ -55,8 +55,8 @@ Training loop (`supermimic/train.py`, Algorithm A.1) per iteration: collect sim 
 - `active_robot.py`: resolves the profile once from `SUPERMIMIC_ROBOT` and re-exports it with `NUM_J` / `GOAL_FRAME_DIM`; everything else (kinematics, mdp, env, networks, buffer) is robot-agnostic through it. Scripts must call `robot_registry.select()` *before* importing any module that reaches `active_robot`.
 - `robot.py`: G1 asset/actuator config (BeyondMimic actuators); spawns the pre-converted USD with the `mujoco` physics variant. `rp1.py`: RoboParty RP1 (28 DoF, PartyMimic gains, root body `base_link`, COM body `waist_yaw_link`).
 - `env.py`: `TrackingSim` / `make_sim` wrap Isaac Lab (Newton + MJWarp, 50 Hz, 4 substeps); return-based reset-state sampling over motion bins.
-- `motion.py`: loads CSVs, resamples 30->50 Hz, computes velocities and body poses via `kinematics.py` (differentiable torch FK); `rotations.py` is quaternion/6D helpers.
-- `mdp.py`: observations, goal (K=10 future reference frames), tracking reward, termination, sim context xi. The reward/obs/termination are **analytic** and shared between the simulator and the world model's imagined rollouts, so keep them differentiable and torch-only.
+- `motion.py`: loads CSVs, resamples 30->50 Hz, computes velocities and body poses via `kinematics.py` (differentiable torch FK); `goal(f, p, R)` returns the strided (actor, wm) goal — actor 730/710 dims, critic gets the extra rel_pos; `rotations.py` is quaternion/6D helpers.
+- `mdp.py`: observations (no reference-relative orientation since the strided-goal rebase), tracking reward, termination, sim context xi; `dimensions.py` derives STATE_DIM/XI_DIM from the profile, `reset_sampling.py` the bin-return update. The reward/obs/termination are **analytic** and shared between the simulator and the world model's imagined rollouts, so keep them differentiable and torch-only.
 - `networks.py`: `WorldModel` (predicts frame-local increments on heading-invariant features), `Policy` (motion encoder -> latent z + shared decoder), `Critic`.
 - `buffer.py`: replay buffer of sim states. `evaluate.py`: each clip once from frame 0, no DR/noise, deterministic; failure = training termination; `--record` writes the robot name into the npz.
 
@@ -68,3 +68,4 @@ Training loop (`supermimic/train.py`, Algorithm A.1) per iteration: collect sim 
 - The robot is process-wide and read once: a module that imports `supermimic.active_robot` before `--robot` is applied silently gets G1. In every script, `select(args.robot)` precedes those imports (see `tools/sim2sim_newton.py`, which also stays importable from `deploy/export.py`).
 - First training iterations are slow while `torch.compile` builds kernels (cached in `.cache/`). MLP matmuls use bf16 autocast; state integration, FK and rewards stay fp32.
 - Self-collisions are disabled by design. LAFAN1 data is CC BY-NC-ND and must not be committed.
+- This branch follows the acceleration-only world model + strided goal (upstream `2a26b2f`, rebased in): obs lost the 6 reference-orientation channels (G1 93 / RP1 90) and checkpoints carry no `goal_frames`; pre-rebase checkpoints are rejected with an explicit error, not silently mis-shaped. The deploy goal is rebuilt per step from the IMU rotation (`deploy_g1.py goal_at`), so exported npz files store `goal_static`/`goal_window_R`, not a static goal array.

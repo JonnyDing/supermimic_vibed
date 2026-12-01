@@ -85,7 +85,10 @@ def yaw_mat(R: np.ndarray) -> np.ndarray:
 class Controller:
     def __init__(self, policy: str, motion: str):
         m = np.load(motion)
-        self.goal, self.ref_R, self.ref_q = m["goal"].astype(np.float32), m["root_R"], m["q"]
+        # goal_static: (T, 10, 67) reference-only goal parts; goal_window_R: (T, 10, 3, 3) reference rotations of
+        # the strided window. The full actor goal is rebuilt per step from the IMU rotation (see goal_at).
+        self.goal_static, self.win_R = m["goal_static"].astype(np.float32), m["goal_window_R"]
+        self.ref_R, self.ref_q = m["root_R"], m["q"]
         self.kp, self.kd = m["kp"].astype(np.float32), m["kd"].astype(np.float32)
         self.default_q, self.scale = m["default_q"].astype(np.float32), m["action_scale"].astype(np.float32)
         self.H, self.dt = int(m["hist"]), float(m["control_dt"])
@@ -156,12 +159,19 @@ class Controller:
         if abs(ref_R[2, 2] - R[2, 2]) > MAX_TILT:
             raise Stop("tilted past the training termination")
         gyro = np.array(s.imu_state.gyroscope, dtype=np.float32)  # pelvis frame
-        o = np.concatenate((q - self.default_q, dq, gyro, -R[2], self.a_prev, (R.T @ ref_R)[:, :2].reshape(6)))
+        o = np.concatenate((q - self.default_q, dq, gyro, -R[2], self.a_prev))
         o = o.astype(np.float32)[None]
         self.hist = np.repeat(o, self.H, 0) if self.hist is None else np.concatenate((self.hist[1:], o))
-        a = self.policy.run(None, {"obs_hist": self.hist[None], "goal": self.goal[self.f][None]})[0][0]
+        a = self.policy.run(None, {"obs_hist": self.hist[None], "goal": self.goal_at(self.f, R)[None]})[0][0]
         self.send(self.default_q + self.scale * a, self.kp, self.kd)
-        self.a_prev, self.f = a, min(self.f + 1, len(self.goal) - 1)
+        self.a_prev, self.f = a, min(self.f + 1, len(self.goal_static) - 1)
+
+    def goal_at(self, f: int, R: np.ndarray) -> np.ndarray:
+        """Strided actor goal for frame f under the live pelvis rotation R (mat_to_6d: first two columns)."""
+        st = self.goal_static[f]  # (10, 67)
+        win = self.align @ self.win_R[f]  # window rotations mapped into the robot's heading frame
+        rel = np.einsum("ij,tjk->tik", R.T, win)[:, :, :2].reshape(st.shape[0], 6).astype(np.float32)
+        return np.concatenate((st, rel), -1).reshape(-1)
 
     def run(self):
         self.reset()

@@ -2,7 +2,9 @@
 
 Writes to --out (default deploy/assets), for the robot given by --robot (each robot needs its own checkpoint):
   policy.onnx       fp32 policy: obs_hist (1, H, obs), goal (1, goal_dim) -> action (1, num_joints)
-  <clip>.npz        per-frame goal features and reference root rotation, start pose, PD gains, defaults, action scale
+  <clip>.npz        the reference-only goal parts per frame (goal_static) plus the strided reference rotation
+                    windows (goal_window_R) the controller assembles into the live goal; also start pose, PD
+                    gains, defaults and action scale
   <clip>_trace.npz  the clip rolled out in standalone Newton by tools/sim2sim_newton.py: what the robot's LowState would
                     report each step (motor q/dq, pelvis IMU quaternion and gyroscope) and the sim2sim policy actions;
                     deploy/verify.py replays it through the deploy controller
@@ -10,7 +12,7 @@ Writes to --out (default deploy/assets), for the robot given by --robot (each ro
     python deploy/export.py --robot g1  --ckpt logs/lafan1_main/ckpt_014000.pt --clip dance1_subject1
     python deploy/export.py --robot rp1 --ckpt logs/rp1_lafan1_resume120000/ckpt_320000.pt --clip walk1_subject1
 
-The artifacts follow the profile (G1: 29 actions, obs 99, goal 730; RP1: 28, 96, 710). The controller in
+The artifacts follow the profile (G1: 29 actions, obs 93, goal 730; RP1: 28, 90, 710). The controller in
 deploy/deploy_g1.py speaks the Unitree SDK and is G1-only; another robot needs its own low-level controller.
 """
 
@@ -45,10 +47,10 @@ import torch
 import newton.viewer
 import supermimic.networks as networks
 from sim2sim_newton import Simulator
-from supermimic.active_robot import GOAL_FRAME_DIM, JOINT_NAMES, NAME, motor_params
+from supermimic.active_robot import JOINT_NAMES, NAME, motor_params
 from supermimic.mdp import OBS_DIM
-from supermimic.motion import CONTROL_DT
-from supermimic.rotations import mat_to_quat
+from supermimic.motion import ACTOR_GOAL_DIM, CONTROL_DT
+from supermimic.rotations import mat_to_quat, yaw_mat
 
 
 def main():
@@ -60,7 +62,7 @@ def main():
 
     # policy: fp32 on the robot (training and sim2sim run the MLPs under bf16 autocast)
     amp, networks.AMP_DTYPE = networks.AMP_DTYPE, None
-    torch.onnx.export(copy.deepcopy(sim.policy).cpu(), (torch.zeros(1, sim.H, OBS_DIM), torch.zeros(1, GOAL_FRAME_DIM * sim.K)),
+    torch.onnx.export(copy.deepcopy(sim.policy).cpu(), (torch.zeros(1, sim.H, OBS_DIM), torch.zeros(1, ACTOR_GOAL_DIM)),
                       os.path.join(args.out, "policy.onnx"), input_names=["obs_hist", "goal"], output_names=["action"],
                       dynamo=False)  # fmt: skip
     networks.AMP_DTYPE = amp
@@ -69,7 +71,16 @@ def main():
     kp = [motor_params(n)[0] for n in JOINT_NAMES]
     kd = [motor_params(n)[1] for n in JOINT_NAMES]
     f = torch.arange(int(m.clip_start[c]), int(m.clip_end[c]), device=sim.dev)
-    np.savez(os.path.join(args.out, f"{args.clip}.npz"), goal=m.goal(f, sim.K).cpu().numpy(), root_R=m.root_R[f].cpu().numpy(),
+    # The actor goal is [q, 0.1*qd, dp, v, w | rel_ori] per strided window frame; only rel_ori needs the live
+    # robot rotation (R^T @ window rotations), everything else is precomputed here (mat_to_6d = first two columns).
+    fut, recorded = m.goal_frames(f)
+    rec = recorded.unsqueeze(-1)
+    Ht = yaw_mat(m.root_R[f]).transpose(-1, -2)
+    dp = (Ht.unsqueeze(-3) @ (m.root_p[fut] - m.root_p[f].unsqueeze(-2)).unsqueeze(-1)).squeeze(-1)
+    goal_static = torch.cat((m.q[fut], torch.where(rec, m.qd[fut], 0.0) * 0.1, dp,
+                             torch.where(rec, m.root_v_local[fut], 0.0), torch.where(rec, m.root_w_local[fut], 0.0)), -1)  # fmt: skip
+    np.savez(os.path.join(args.out, f"{args.clip}.npz"), goal_static=goal_static.cpu().numpy(),
+             goal_window_R=m.root_R[fut].cpu().numpy(), root_R=m.root_R[f].cpu().numpy(),
              q=m.q[f].cpu().numpy(), kp=kp, kd=kd, robot=np.array(NAME), joint_names=np.array(JOINT_NAMES),
              default_q=sim.default_q.cpu().numpy(), action_scale=sim.alpha.cpu().numpy(), hist=sim.H, control_dt=CONTROL_DT)  # fmt: skip
 

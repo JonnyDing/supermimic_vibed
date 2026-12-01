@@ -25,12 +25,13 @@ python deploy/export.py --robot g1 --ckpt logs/lafan1_main/ckpt_014000.pt --clip
 ```
 
 Writes to `deploy/assets/` (git-ignored; the motion files derive from LAFAN1, CC BY-NC-ND). The shapes
-below are G1's; `--robot rp1` exports the RP1 profile instead (obs 96, goal 710, 28 actions), which the
+below are G1's; `--robot rp1` exports the RP1 profile instead (obs 90, goal 710, 28 actions), which the
 controller here cannot run — it needs a RoboParty low-level SDK:
 
-- `policy.onnx`: fp32 policy, inputs `obs_hist` (1, 10, 99) and `goal` (1, 730), output `action` (1, 29).
-- `dance1_subject1.npz`: per-frame goal features and reference root rotation, the clip's first pose, PD gains, default
-  joint positions and action scale, all as in training (`supermimic/robot.py`).
+- `policy.onnx`: fp32 policy, inputs `obs_hist` (1, 10, 93) and `goal` (1, 730), output `action` (1, 29).
+- `dance1_subject1.npz`: the reference-only strided goal parts per frame (`goal_static`, 10 window frames x 67) and
+  their reference rotations (`goal_window_R`), plus the clip's first pose, PD gains, default joint positions and
+  action scale, all as in training (`supermimic/robot.py`). The actor goal itself is rebuilt per step from the IMU.
 - `dance1_subject1_trace.npz`: the clip rolled out once in standalone Newton by `tools/sim2sim_newton.py`, logged as the
   robot would report it (motor q/dq, pelvis IMU quaternion and gyroscope) together with the policy's actions.
   The rollout's normalized return is printed (~0.84 for this clip).
@@ -163,9 +164,9 @@ B in every phase, the link dropping during tracking, and a 90° tilt.
 ## How the controller matches training
 
 - Joint order: the SDK motor order (0-28: left leg, right leg, waist, left arm, right arm) is the training joint order.
-- Observation (99): `q - q_default`, `dq`, pelvis gyroscope, gravity in the pelvis frame, previous action, and the
-  first two columns of `R^T R_ref` (reference root orientation relative to the robot); 10 steps of history, oldest first.
-  The goal input (10 future reference frames) depends only on the clip, so it is precomputed per frame.
+- Observation (93): `q - q_default`, `dq`, pelvis gyroscope, gravity in the pelvis frame, previous action; 10 steps of
+  history, oldest first. The reference-relative orientation lives in the goal now: per step the controller takes
+  `goal_static[f]` and appends the first two columns of `R^T (align * R_window[f])` for each of the 10 window frames.
 - Action: PD target `q_default + 0.25 * effort_limit / kp * a`, sent with the training kp/kd (BeyondMimic gains, 10 Hz
   natural frequency on the motor armature) in `mode_pr = PR`.
 - Heading: at the A press, the clip is rotated about z so its first frame faces the way the pelvis faces.

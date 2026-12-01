@@ -58,11 +58,11 @@ import warp as wp
 import newton
 import newton.viewer
 import supermimic.networks as networks
-from supermimic.active_robot import (GOAL_FRAME_DIM, JOINT_NAMES, MJCF_PATH, MOTION_DIR, NUM_J, action_scale,
+from supermimic.active_robot import (JOINT_NAMES, MJCF_PATH, MOTION_DIR, NUM_J, action_scale,
                                      default_joint_pos_list, motor_params)
 from supermimic.kinematics import RobotKinematics
 from supermimic.mdp import MAX_STEP_REWARD, MDP, OBS_DIM, XI_DIM
-from supermimic.motion import CONTROL_DT, MotionLib
+from supermimic.motion import ACTOR_GOAL_DIM, CONTROL_DT, MotionLib
 from supermimic.networks import Policy
 from supermimic.rotations import mat_to_quat, quat_to_mat
 
@@ -127,9 +127,12 @@ class Simulator:
         # policy
         ck = torch.load(ckpt, map_location=self.dev)
         check_robot(ck.get("args"), ROBOT, f"Checkpoint {ckpt}")
-        self.K, self.H = ck["args"]["goal_frames"], ck["args"]["hist"]
+        if "goal_frames" in ck["args"]:
+            raise SystemExit(f"{ckpt}: pre-strided-goal checkpoint (args still carry goal_frames); this branch needs runs\n"
+                             "started with the current train.py (acceleration-only world model, goal = ACTOR_GOAL_DIM).")
+        self.H = ck["args"]["hist"]
         networks.AMP_DTYPE = torch.bfloat16 if ck["args"].get("amp", "none") == "bf16" else None
-        self.policy = Policy(OBS_DIM, GOAL_FRAME_DIM * self.K, hist=self.H).to(self.dev).eval()
+        self.policy = Policy(OBS_DIM, ACTOR_GOAL_DIM, hist=self.H).to(self.dev).eval()
         self.policy.load_state_dict(ck["pi"])
         self.default_q = torch.tensor(default_joint_pos_list(), device=self.dev)
         self.alpha = torch.tensor([action_scale(n) for n in JOINT_NAMES], device=self.dev)
@@ -183,9 +186,10 @@ class Simulator:
     @torch.no_grad()
     def step(self):
         """One 50 Hz control step: policy -> joint targets -> physics -> reward / termination."""
-        o = self.mdp.obs(self.state(), self.a_prev, self.xi, self.f)
+        S_now = self.state()
+        o = self.mdp.obs(S_now, self.a_prev, self.xi)
         self.hist = o.unsqueeze(1).repeat(1, self.H, 1) if self.hist is None else torch.cat((self.hist[:, 1:], o.unsqueeze(1)), 1)
-        a = self.policy(self.hist, self.motion.goal(self.f, self.K))
+        a = self.policy(self.hist, self.motion.goal(self.f, S_now[0], S_now[1])[0])
         self.target[:, 7:] = (self.default_q + self.alpha * a)[:, self.inv_order]
         wp.capture_launch(self.graph)
         self.sim_time += CONTROL_DT

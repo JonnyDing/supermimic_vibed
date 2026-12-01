@@ -8,7 +8,7 @@ clips (2.45 h), one GPU; the paper reaches evaluation normalized return 0.82 aft
 Author: **Chong Zhang** (ETH Zurich). License: [MIT](LICENSE).
 
 > **Lineage:** this working copy continues [zita-ch/supermimic_vibed](https://github.com/zita-ch/supermimic_vibed)
-> (base commit `a1508d4`) with RoboParty RP1 (28 DoF) support: LAFAN1->RP1 retargeting
+> (rebased onto `2a26b2f`) with RoboParty RP1 (28 DoF) support: LAFAN1->RP1 retargeting
 > (`tools/retarget_rp1.py`), per-robot profiles (`supermimic/robot_registry.py`), live evaluation
 > playback, standalone-Newton sim2sim and deployment tooling.
 
@@ -283,7 +283,7 @@ python tools/test_env.py --robot rp1                                        # FK
 python deploy/export.py --robot rp1 --ckpt "$CK" --clip walk1_subject1 --out deploy/assets/rp1_walk1
 ```
 
-`deploy/export.py` writes the RP1 ONNX and motion files (obs 96, goal 710, 28 actions), but
+`deploy/export.py` writes the RP1 ONNX and motion files (obs 90, goal 710, 28 actions), but
 `deploy/deploy_g1.py` speaks the Unitree SDK and is G1-only: running RP1 hardware needs its own
 low-level controller.
 

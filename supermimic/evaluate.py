@@ -75,6 +75,9 @@ C = len(motion.names)
 @torch.no_grad()
 def evaluate(env: TrackingSim, ck: dict, record: str | None = None) -> dict:
     a_ = ck["args"]
+    if "goal_frames" in a_:
+        raise SystemExit("This checkpoint predates the strided-goal / acceleration-only world model "
+                         "(args carry goal_frames). Evaluate it on the pre-rebase code, or train anew.")
     Hh = a_["hist"]
     networks.AMP_DTYPE = torch.bfloat16 if a_.get("amp", "none") == "bf16" else None
     pi = Policy(OBS_DIM, ACTOR_GOAL_DIM, hist=Hh).to(dev)
