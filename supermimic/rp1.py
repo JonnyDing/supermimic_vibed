@@ -3,7 +3,6 @@
 Exports the robot-profile contract of :mod:`supermimic.robot_registry`: 28 actions, 14 tracked bodies.
 """
 import re
-from pathlib import Path
 import xml.etree.ElementTree as ET
 
 import isaaclab.sim as sim_utils
@@ -13,7 +12,7 @@ from isaaclab.assets import ArticulationCfg
 from .robot_registry import motion_dir, mjcf_path, urdf_path, usd_path
 
 NAME = "rp1"
-MJCF_PATH = mjcf_path(NAME)  # assets/rp1/, falling back to data/rp1_description/
+MJCF_PATH = mjcf_path(NAME)  # assets/rp1/, the single home for model files
 URDF_PATH = urdf_path(NAME)
 USD_PATH = usd_path(NAME)  # data/rp1_usd/<mjcf stem>/<mjcf stem>.usda, written by tools/mjcf_to_usd.py
 MOTION_DIR = motion_dir(NAME)
@@ -52,10 +51,7 @@ def actuator_of(joint: str) -> tuple[float, float, float, float]:
     raise KeyError(joint)
 
 
-# CSV columns follow the moving joints in MJCF tree order.
-if Path(MJCF_PATH).parent != Path(URDF_PATH).parent:  # a half-synced assets/<robot>/ would mix versions
-    raise SystemExit(f"{NAME}: MJCF {MJCF_PATH} and URDF {URDF_PATH} are in different directories; "
-                     f"run tools/sync_robot_assets.py --robot {NAME}")
+# CSV columns follow the moving joints in MJCF tree order (all model files come from assets/rp1/).
 JOINT_NAMES = [j.attrib["name"] for j in ET.parse(MJCF_PATH).findall(".//worldbody//joint")]
 limits = {j.attrib["name"]: float(j.find("limit").attrib["velocity"])
           for j in ET.parse(URDF_PATH).findall("joint") if j.find("limit") is not None}

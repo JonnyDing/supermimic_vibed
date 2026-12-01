@@ -16,6 +16,9 @@ logs/
 *.npz
 results/analysis/
 # exported policy, motion and sim2sim trace (deploy/export.py)
+# robot meshes: fetched by tools/download_rp1.sh into the assets home, too big for git
+assets/*/meshes/
+# exported policy, motion and sim2sim trace (deploy/export.py)
 deploy/assets/
 # third-party paper
 *.pdf

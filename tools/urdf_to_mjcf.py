@@ -1,11 +1,10 @@
 """Compile a robot's URDF to its training MJCF with a free-floating root body (same kinematics and inertias).
 
-    python tools/urdf_to_mjcf.py --robot rp1   # data/rp1_description/*.urdf -> the *.xml beside it
+    python tools/urdf_to_mjcf.py --robot rp1   # assets/rp1/*.urdf -> the *.xml beside it
 
-The source URDF defaults to the only .urdf in the robot's description, and the output to the only .xml in
-data/<robot>_description (a new <stem>.xml when there is none): generation always writes to the download
-directory, and tools/sync_robot_assets.py --robot <robot> vendors the result into assets/<robot>/, which is
-what the profile reads. The root body MuJoCo writes first is the URDF root link; pass --root-body if that
+The source URDF defaults to the only .urdf in the robot's assets directory, and the output to the only
+.xml there (a new <stem>.xml when there is none): generation writes straight into assets/<robot>/, the
+single home for model files. What the profile reads. The root body MuJoCo writes first is the URDF root link; pass --root-body if that
 is not the one to free.
 
 Note: RP1's training MJCF is downloaded from PartyMimic by tools/download_rp1.sh (capsule collisions,
@@ -19,7 +18,7 @@ import sys
 import mujoco
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from supermimic.robot_registry import add_robot_arg, description_dir, mjcf_path, urdf_path
+from supermimic.robot_registry import add_robot_arg, assets_dir, mjcf_path, urdf_path
 
 import argparse
 
@@ -34,13 +33,13 @@ def generated(path: str) -> bool:
 
 ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
 add_robot_arg(ap)
-ap.add_argument("--urdf", default=None, help="source URDF (default: the only .urdf in data/<robot>_description)")
-ap.add_argument("--out", default=None, help="output MJCF (default: the existing .xml in data/<robot>_description)")
+ap.add_argument("--urdf", default=None, help="source URDF (default: the only .urdf in assets/<robot>/)")
+ap.add_argument("--out", default=None, help="output MJCF (default: the existing .xml in assets/<robot>/)")
 ap.add_argument("--root-body", default=None, help="body to make free-floating (default: the first body in worldbody)")
 ap.add_argument("--force", action="store_true", help="replace an MJCF that this script did not generate")
 a = ap.parse_args()
 
-root_dir = description_dir(a.robot)
+root_dir = assets_dir(a.robot)
 os.makedirs(root_dir, exist_ok=True)
 src = a.urdf or urdf_path(a.robot)
 found = [f for f in sorted(os.listdir(root_dir)) if f.endswith(".xml")] if os.path.isdir(root_dir) else []
@@ -82,4 +81,4 @@ print(f"robot {a.robot}: {src} -> {out} (free root body '{root}')")
 print("nq", m2.nq, "nv", m2.nv, "nbody", m2.nbody, "ngeom", m2.ngeom, "mass", m2.body_mass.sum())
 print([m2.joint(i).name for i in range(m2.njnt)])
 print(f"the profile currently reads: {mjcf_path(a.robot)}")
-print("next: python tools/sync_robot_assets.py --robot", a.robot, "&& python tools/mjcf_to_usd.py --robot", a.robot)
+print("next: python tools/mjcf_to_usd.py --robot", a.robot)

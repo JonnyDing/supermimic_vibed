@@ -8,13 +8,12 @@ Unofficial reproduction of SuperMimic (differentiable world model for humanoid m
 
 ## Environment
 
-Everything runs **inside the long-lived `supermimic` Docker container** (repo mounted at `/workspace/supermimic`, or `$SUPERMIMIC_WORKSPACE` — `run_container.sh` and `run_train.sh` read that variable), not on the host. Isaac Lab (`IsaacLab/`), `data/`, `logs/` and `.cache/` are untracked and generated; each robot's *model description* is vendored into the tracked `assets/<robot>/` (URDF, MJCF, calibration, license; its `meshes` entry is a symlink into the ignored `data/`, because the STLs are tens of MB). No script hardcodes a home directory: GMR's checkout comes from `$GMR_DIR` (`tools/retarget_rp1.py`), every data/log path is derived from the repository location by `supermimic/robot_registry.py`.
+Everything runs **inside the long-lived `supermimic` Docker container** (repo mounted at `/workspace/supermimic`, or `$SUPERMIMIC_WORKSPACE` — `run_container.sh` and `run_train.sh` read that variable), not on the host. Isaac Lab (`IsaacLab/`), `data/`, `logs/` and `.cache/` are untracked and generated; `assets/<robot>/` is the single home for model files: the tracked URDF, MJCF, calibration, constants and license, plus the git-ignored STL meshes under `assets/<robot>/meshes/` (fetched by `tools/download_rp1.sh`; `data/` holds no robot model files). No script hardcodes a home directory: GMR's checkout comes from `$GMR_DIR` (`tools/retarget_rp1.py`), every data/log path is derived from the repository location by `supermimic/robot_registry.py`.
 
 ```bash
 tools/setup.sh                     # clone IsaacLab @ 46d6cc3, build kit-less image + supermimic:latest
 docker/run_container.sh 0 128g     # start container (GPU index, memory cap)
-tools/download_rp1.sh              # RP1 model description (PartyMimic + meshes), vendored into assets/rp1/
-tools/sync_robot_assets.py --robot <robot> [--check]   # data/<robot>_description -> assets/<robot>
+tools/download_rp1.sh              # RP1 model files straight into assets/rp1/ (meshes included)
 ```
 
 ## Commands
@@ -45,7 +44,7 @@ There is no pytest suite: `tools/test_env.py` and the `tools/test_*.py` units ar
 
 Training loop (`supermimic/train.py`, Algorithm A.1) per iteration: collect sim steps with noisy actions into a replay buffer -> fit the world model on k=8-step autoregressive windows -> BPTT the policy through H=32 imagined world-model steps from buffer states, plus critic update on GAE targets.
 
-- `robot_registry.py`: `--robot` -> profile module (currently only `rp1`), plus the import-light path helpers (`motion_dir`, `mjcf_path`, `urdf_path`, `usd_dir`, `assets_dir`, `clips`), `check_robot` (a checkpoint from another robot exits with advice) and the profile contract. `mjcf_path`/`urdf_path` prefer the tracked `assets/<robot>/` and fall back to the downloaded `data/<robot>_description/`. A new robot is one module exporting `NAME`, `ROBOT_CFG`, `MJCF_PATH`, `USD_PATH`, `MOTION_DIR`, `JOINT_NAMES`, `TRACKED_BODIES`, `COM_BODY`, `motor_params`, `action_scale`, `default_joint_pos_list`, plus one `PROFILES` entry.
+- `robot_registry.py`: `--robot` -> profile module (currently only `rp1`), plus the import-light path helpers (`motion_dir`, `mjcf_path`, `urdf_path`, `usd_dir`, `assets_dir`, `clips`), `check_robot` (a checkpoint from another robot exits with advice) and the profile contract. `mjcf_path`/`urdf_path` read `assets/<robot>/` — the single home for model files (`data/` holds none). A new robot is one module exporting `NAME`, `ROBOT_CFG`, `MJCF_PATH`, `USD_PATH`, `MOTION_DIR`, `JOINT_NAMES`, `TRACKED_BODIES`, `COM_BODY`, `motor_params`, `action_scale`, `default_joint_pos_list`, plus one `PROFILES` entry.
 - `active_robot.py`: resolves the profile once from `SUPERMIMIC_ROBOT` and re-exports it with `NUM_J` / `GOAL_FRAME_DIM`; everything else (kinematics, mdp, env, networks, buffer) is robot-agnostic through it. Scripts must call `robot_registry.select()` *before* importing any module that reaches `active_robot`.
 - `rp1.py`: RoboParty RP1 (28 DoF, PartyMimic gains, root body `base_link`, COM body `waist_yaw_link`); builds the `ArticulationCfg` that spawns the pre-converted USD with the `mujoco` physics variant.
 - `env.py`: `TrackingSim` / `make_sim` wrap Isaac Lab (Newton + MJWarp, 50 Hz, 4 substeps); return-based reset-state sampling over motion bins.
@@ -58,7 +57,7 @@ Training loop (`supermimic/train.py`, Algorithm A.1) per iteration: collect sim 
 
 - Do not use `ulimit -v`: Isaac Lab/Warp reserve ~430 GB of virtual address space; cap memory with the container cgroup instead. Rootless docker ignores `--cpuset-cpus`; use `CPUS=` (taskset) in `run_train.sh`.
 - Kit-less URDF/MJCF importers fail inside a running Isaac Lab process, so the USD is converted offline (`tools/mjcf_to_usd.py --robot <robot>`); don't import assets at runtime.
-- The profile loads `assets/<robot>/` when it exists, while `tools/urdf_to_mjcf.py` and the download scripts write `data/<robot>_description/`. After regenerating a model run `tools/sync_robot_assets.py --robot <robot>`, otherwise training silently keeps using the vendored copy (`--check` reports the drift; `rp1.py` exits if MJCF and URDF come from different directories).
+- Model files live only in `assets/<robot>/` — `tools/download_rp1.sh` and `tools/urdf_to_mjcf.py` write there directly (the MJCF references `meshes/` relatively, so the directory must stay self-contained). The old `data/<robot>_description/` download location and the `tools/sync_robot_assets.py` vendoring step are gone; meshes are git-ignored, so a fresh checkout runs `download_rp1.sh` once.
 - The robot is process-wide and read once: a module that imports `supermimic.active_robot` before `--robot` is applied silently gets the default (`rp1`). In every script, `select(args.robot)` precedes those imports (see `tools/sim2sim_newton.py`, which also stays importable from `deploy/export.py`).
 - First training iterations are slow while `torch.compile` builds kernels (cached in `.cache/`). MLP matmuls use bf16 autocast; state integration, FK and rewards stay fp32.
 - Self-collisions are disabled by design. LAFAN1 data is CC BY-NC-ND and must not be committed.

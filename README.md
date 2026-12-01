@@ -32,8 +32,8 @@ Progress and timestamps: [MILESTONES.md](MILESTONES.md).
 |---|---|
 | `IsaacLab/` | Isaac Lab `main` @ 46d6cc3 (VERSION 3.0.0), unmodified — cloned by `tools/setup.sh`, not tracked |
 | `docker/` | `Dockerfile`: `supermimic:latest` = `isaac-lab-kitless:main-46d6cc3` (built from `IsaacLab/docker/Dockerfile.kitless`) + tmux, ffmpeg, gcc (for `torch.compile`); `run_container.sh` |
-| `data/` | not tracked; the per-robot working copies: `lafan1_rp1/` (retargeted 30 fps CSVs — the training library), `lafan1_bvh/` (original LAFAN1 BVHs), `rp1_description/` (downloaded model), `rp1_usd/` (generated USD), `ground/` (Isaac ground-plane cache) |
-| `assets/` | the robot model descriptions that ship with the code: `assets/rp1/` with the MJCF, URDF, calibration, constants and license, plus a `meshes` symlink into `data/` (`tools/sync_robot_assets.py --robot rp1`); the profile reads here first |
+| `data/` | not tracked; motions and generated conversions only: `lafan1_rp1/` (retargeted 30 fps CSVs — the training library), `lafan1_bvh/` (original LAFAN1 BVHs), `rp1_usd/` (generated USD), `ground/` (Isaac ground-plane cache). No robot model files live here |
+| `assets/` | the single home for robot model files: `assets/rp1/` holds the tracked MJCF, URDF, calibration, constants and license, plus `meshes/` with the 31 STLs fetched by `tools/download_rp1.sh` (too big for git, ignored) |
 | `supermimic/` | implementation (see below) |
 | `tools/` | setup, asset conversion and syncing, ground-plane cache, tests, benchmark, retargeting, plotting, rendering, failure analysis |
 | `deploy/` | ONNX export and hardware bring-up (`deploy/README.md`); exported artifacts go to the untracked `deploy/assets/` |
@@ -86,13 +86,13 @@ docker/run_container.sh 0 128g     # GPU index 0, 128 GB memory cap
 
 | What | Source | License | Goes to |
 |---|---|---|---|
-| RP1 training model: `rp1_28dof.xml` (MJCF, capsule collision), `rp1.urdf`, `robot.yaml`, calibration, actuator constants | GitHub `Roboparty/PartyMimic` @ `7692a72` | RoboParty (vendored with the files) | `data/rp1_description/`, then vendored to `assets/rp1/` |
-| RP1 meshes (31 STLs, ~80 MB) | GitHub `Roboparty/rp1_description` @ `19081d6` | RoboParty | `data/rp1_description/meshes/` |
+| RP1 training model: `rp1_28dof.xml` (MJCF, capsule collision), `rp1.urdf`, `robot.yaml`, calibration, actuator constants | GitHub `Roboparty/PartyMimic` @ `7692a72` | RoboParty (vendored with the files) | `assets/rp1/` (tracked) |
+| RP1 meshes (31 STLs, ~80 MB) | GitHub `Roboparty/rp1_description` @ `19081d6` | RoboParty | `assets/rp1/meshes/` (ignored) |
 | LAFAN1 30 Hz BVH mocap clips (77 selected) | official Ubisoft La Forge *First Person Lafan1 Library* release (placed by hand) | CC BY-NC-ND 4.0 | `data/lafan1_bvh/*.bvh` |
 | Retargeting building blocks: BVH reader and the LAFAN1->small-humanoid IK mapping template | GitHub [`YanjieZe/GMR`](https://github.com/YanjieZe/GMR), checked out as `../GMR` | MIT | read at run time only; **GMR's own dependencies are not needed** |
 
 ```bash
-tools/download_rp1.sh                          # model description + meshes, vendored into assets/rp1/
+tools/download_rp1.sh                          # model description + meshes -> assets/rp1/
 git clone https://github.com/YanjieZe/GMR.git ../GMR
 mkdir -p data/lafan1_bvh                       # copy the original 30 Hz LAFAN1 BVHs here
 GMR_DIR=../GMR OPENBLAS_NUM_THREADS=1 python tools/retarget_rp1.py --workers 8
@@ -108,27 +108,27 @@ one. The USD conversion must run offline because the kit-less importers cannot r
 Lab process (see Deviations). Expected result:
 
 ```
+assets/rp1/
+├── rp1.urdf  rp1_28dof.xml  robot.yaml  calibration  constants  LICENSE   (tracked)
+└── meshes/*.STL                                                        31 meshes (ignored)
 data/
 ├── lafan1_bvh/                 77 source BVHs (30 fps)
 ├── lafan1_rp1/                 77 retargeted CSVs — 496,595 frames (4.60 h), 35 columns:
 │                               base xyz, base quat xyzw, 28 joint angles (MJCF tree order)
-├── rp1_description/
-│   ├── rp1.urdf  rp1_28dof.xml  robot.yaml  calibration  constants
-│   └── meshes/*.STL              31 meshes
 └── rp1_usd/rp1_28dof/            generated USD (+ payloads/)
 ```
 
-`tools/download_rp1.sh` ends by vendoring the model description into the project: `assets/rp1/`
-holds the MJCF, URDF, robot yaml, calibration, constants and license, and its `meshes` entry is a
-*symlink* to the STL folder in `data/` (meshes stay out of git). `supermimic/rp1.py` and the RP1
-tools read `assets/rp1/` first and fall back to `data/rp1_description/`, so a checkout carries its
-robot model. `tools/sync_robot_assets.py --robot rp1` repairs it, `--check` only reports drift.
+`tools/download_rp1.sh` writes straight into `assets/rp1/`, the single home for model files: the
+tracked MJCF, URDF, robot yaml, calibration, constants and license, plus the git-ignored STL meshes
+under `assets/rp1/meshes/`. The MJCF references the meshes relatively (`meshdir="."`), so the whole
+directory is self-contained — a checkout plus one download script carries the robot model. The
+converters (`tools/urdf_to_mjcf.py`) regenerate files in place there; `data/` holds no model files.
 
 ## Usage
 
 Every entry point takes `--robot` (the names come from `supermimic/robot_registry.py`), and each
 robot has its own checkpoints, motion library (`data/lafan1_<robot>/`) and assets
-(`data/<robot>_description/`, `data/<robot>_usd/`). Passing a checkpoint trained on another robot
+(`assets/<robot>/`, generated USD under `data/<robot>_usd/`). Passing a checkpoint trained on another robot
 fails with that advice instead of a tensor-shape error.
 
 ```bash

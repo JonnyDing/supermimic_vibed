@@ -16,7 +16,7 @@ FPS = 30
 
 
 def load_clip(csv):
-    spec = mujoco.MjSpec.from_file(mjcf_path("rp1"))  # assets/rp1/ once vendored, else data/rp1_description/
+    spec = mujoco.MjSpec.from_file(mjcf_path("rp1"))  # assets/rp1/, created by tools/download_rp1.sh
     # The source model has no floor. A grid at world z=0 makes foot motion visible.
     grid = spec.add_texture(name="reference_grid", type=mujoco.mjtTexture.mjTEXTURE_2D,
                             builtin=mujoco.mjtBuiltin.mjBUILTIN_CHECKER, width=128, height=128,

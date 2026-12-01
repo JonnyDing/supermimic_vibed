@@ -22,7 +22,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from supermimic.robot_registry import DATA_DIR, mjcf_path, motion_dir
 
-MODEL = Path(mjcf_path("rp1"))  # assets/rp1/ once vendored (tools/sync_robot_assets.py), else data/rp1_description/
+MODEL = Path(mjcf_path("rp1"))  # assets/rp1/, created by tools/download_rp1.sh
 BODY_MAP = {"pelvis": "base_link", "torso_link": "waist_yaw_link",
             "left_wrist_yaw_link": "left_wrist_pitch_link", "right_wrist_yaw_link": "right_wrist_pitch_link"}
 

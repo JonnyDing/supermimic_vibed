@@ -16,11 +16,10 @@ robot again (see :mod:`supermimic.active_robot`, which re-exports the selected o
     default_joint_pos_list() list  joint defaults in JOINT_NAMES order (the state's q - q_default offset)
 
 To add a robot: copy an existing profile module, adjust those names, and list it in ``PROFILES``.
-Its model description lives in ``assets/<name>/`` (one MJCF + one URDF + its license; ``assets/<name>/meshes``
-may be a symlink, since meshes are too big for git), its motions in ``data/lafan1_<name>/`` and the
-converted USD in ``data/<name>_usd/`` (generated). ``data/<name>_description/`` is the download location
-and is only used when there is no ``assets/<name>/`` yet, so the light helpers below work without
-importing the profile.
+``assets/<name>/`` is the single home for its model files: MJCF, URDF, calibration, constants, license
+and the STL folders under ``assets/<name>/meshes/`` (fetched by the robot's download script; the meshes
+are too big for git but everything else ships tracked). Its motions live in ``data/lafan1_<name>/`` and
+the generated USD in ``data/<name>_usd/`` — ``data/`` holds no model descriptions.
 
 This module is deliberately import-light: path and CLI plumbing only, no torch and no Isaac Lab, so
 tools that only need asset paths (tools/render.py, tools/plot.py, the asset converters) can use it.
@@ -59,10 +58,6 @@ def _check(robot: str) -> str:
     return robot
 
 
-def description_dir(robot: str) -> str:
-    return os.path.join(DATA_DIR, f"{_check(robot)}_description")
-
-
 def usd_dir(robot: str) -> str:
     return os.path.join(DATA_DIR, f"{_check(robot)}_usd")
 
@@ -96,23 +91,23 @@ def _one(dirs, ext: str, what: str) -> str:
         if len(found) > 1:
             raise SystemExit(f"Expected one {ext} file ({what}) in {d}, found {found}.")
         return os.path.join(d, found[0])
-    raise SystemExit(f"No {ext} file ({what}) in {' or '.join(dirs)}. See tools/download_rp1.sh, "
-                     f"tools/urdf_to_mjcf.py and tools/sync_robot_assets.py.")
+    raise SystemExit(f"No {ext} file ({what}) in {' or '.join(dirs)}. See tools/download_rp1.sh "
+                     f"and tools/urdf_to_mjcf.py.")
 
 
 def assets_dir(robot: str) -> str:
-    """The model description that ships with the code: assets/<robot>/ (URDF, MJCF, calibration, LICENSE)."""
+    """The model description that ships with the code: assets/<robot>/ (URDF, MJCF, calibration, LICENSE, meshes/)."""
     return os.path.join(ASSETS_DIR, _check(robot))
 
 
 def mjcf_path(robot: str) -> str:
-    """The training MJCF. assets/<robot>/ wins over data/<robot>_description/ (meshes may be a symlink)."""
-    return _one([assets_dir(robot), description_dir(robot)], ".xml", "training MJCF")
+    """The training MJCF: assets/<robot>/*.xml (meshes may be fetched by the download script)."""
+    return _one([assets_dir(robot)], ".xml", "training MJCF")
 
 
 def urdf_path(robot: str) -> str:
-    """The source URDF, with the same preference as mjcf_path()."""
-    return _one([assets_dir(robot), description_dir(robot)], ".urdf", "source URDF")
+    """The source URDF, same single home as mjcf_path()."""
+    return _one([assets_dir(robot)], ".urdf", "source URDF")
 
 
 def select(robot: str | None) -> str:

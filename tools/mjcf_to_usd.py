@@ -2,8 +2,8 @@
 
     python tools/mjcf_to_usd.py --robot rp1    # -> data/rp1_usd
 
-Converts the MJCF the profile actually loads (supermimic/robot_registry.mjcf_path: assets/<robot>/ when
-vendored there, else data/<robot>_description/); the generated USD stays in data/, which is not tracked.
+Converts the MJCF the profile actually loads (supermimic/robot_registry.mjcf_path: assets/<robot>/,
+created by tools/download_rp1.sh); the generated USD stays in data/, which is not tracked.
 """
 import os
 import argparse
