@@ -11,12 +11,8 @@ import re
 import subprocess
 import sys
 
-os.environ.setdefault("MUJOCO_GL", "egl")
-# MuJoCo renders with Mesa's software rasterizer by default. SM_RENDER_GPU=1 selects the NVIDIA EGL
-# vendor instead; that path hung after a few frames in the kit-less container and is not validated.
-_NV_EGL = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "docker", "10_nvidia.json")
-if os.environ.get("SM_RENDER_GPU") == "1" and os.path.exists(_NV_EGL):
-    os.environ.setdefault("__EGL_VENDOR_LIBRARY_FILENAMES", os.path.abspath(_NV_EGL))
+os.environ.setdefault("MUJOCO_GL", "egl")  # Mesa software rasterizer (the SM_RENDER_GPU NVIDIA-EGL
+# vendor override was a container-only workaround and was removed together with docker/)
 import mujoco
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont

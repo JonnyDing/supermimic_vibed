@@ -31,7 +31,6 @@ Progress and timestamps: [MILESTONES.md](MILESTONES.md).
 | Path | What |
 |---|---|
 | `IsaacLab/` | Isaac Lab `main` @ 46d6cc3 (VERSION 3.0.0), unmodified — cloned by `tools/setup.sh`, not tracked |
-| `docker/` | `Dockerfile`: `supermimic:latest` = `isaac-lab-kitless:main-46d6cc3` (built from `IsaacLab/docker/Dockerfile.kitless`) + tmux, ffmpeg, gcc (for `torch.compile`); `run_container.sh` |
 | `data/` | not tracked; motions and generated conversions only: `lafan1_rp1/` (retargeted 30 fps CSVs — the training library), `lafan1_bvh/` (original LAFAN1 BVHs), `rp1_usd/` (generated USD), `ground/` (Isaac ground-plane cache). No robot model files live here |
 | `assets/` | the single home for robot model files: `assets/rp1/` holds the tracked MJCF, URDF, calibration, constants and license, plus `meshes/` with the 31 STLs fetched by `tools/download_rp1.sh` (too big for git, ignored) |
 | `supermimic/` | implementation (see below) |
@@ -44,43 +43,41 @@ Progress and timestamps: [MILESTONES.md](MILESTONES.md).
 
 Neither Isaac Lab nor any data is included in this repository; the steps below fetch them.
 
-**Requirements:** Linux, an NVIDIA GPU (trained on: RTX 4090; the upstream image was tested on an
-RTX PRO 6000 Blackwell, driver 580 / CUDA 13), ~0.5 GB for the RP1 data and assets, and either
-Docker with the NVIDIA Container Toolkit (`docker run --gpus` must work, ~20 GB of images) **or** a
-host Python environment with Isaac Lab 3 kit-less installed (on this machine: conda env
-`supermimic`). The RP1 commands below are written without the container prefix; inside the image
-they are identical with `docker exec supermimic` in front.
+**Requirements:** Linux (x86_64), an NVIDIA GPU (trained on: RTX 4090; the pinned PyTorch is a
+CUDA 13.0 build, so the driver needs to be >= 580), Miniconda, `tmux` and `ffmpeg`, ~0.5 GB for the
+RP1 data and assets plus ~10 GB of Python packages. Everything below runs in one conda environment
+created by step 1 (`conda activate supermimic`).
 
 Physics: Newton with the MuJoCo-Warp solver (`NewtonCfg(MJWarpSolverCfg(...))`), no Kit, no PhysX;
 50 Hz control, 4 substeps of 5 ms, implicitfast integrator, MuJoCo collision pipeline.
 
-### 1. Isaac Lab (kit-less Docker image, optional)
+### 1. Isaac Lab 3 kit-less (conda environment)
 
 The code runs against Isaac Lab 3 `main` at commit
 [`46d6cc3`](https://github.com/isaac-sim/IsaacLab/commit/46d6cc3d7b115906fad12efd372fbf69f4e3d3ed)
-(VERSION 3.0.0), unmodified, inside Isaac Lab's **kit-less** image (no Isaac Sim / Kit, no PhysX).
-Newer `main` commits may work but are untested.
+(VERSION 3.0.0), unmodified, installed **kit-less** into a conda env: no Isaac Sim / Kit download
+and no PhysX — Newton, MuJoCo-Warp and the USD runtime all come from pip wheels.
 
 ```bash
-tools/setup.sh
+tools/setup.sh                       # default env name: supermimic (pass a name as $1 to change it)
+conda activate supermimic
 ```
 
 which is equivalent to:
 
 ```bash
+conda create -y -n supermimic python=3.12 && conda activate supermimic
 git clone https://github.com/isaac-sim/IsaacLab.git
 git -C IsaacLab checkout 46d6cc3d7b115906fad12efd372fbf69f4e3d3ed
-(cd IsaacLab && docker build -f docker/Dockerfile.kitless -t isaac-lab-kitless:main-46d6cc3 .)
-docker build -t supermimic:latest docker/     # + tmux, ffmpeg, gcc
+(cd IsaacLab && uv pip install -r pyproject.toml --extra importers)
 ```
 
-Then start the long-lived container (repository mounted at `/workspace/supermimic`; set
-`SUPERMIMIC_WORKSPACE` to mount it elsewhere — `run_train.sh` and the download scripts read the same
-variable):
-
-```bash
-docker/run_container.sh 0 128g     # GPU index 0, 128 GB memory cap
-```
+Newer `main` commits may work but are untested. Isaac Lab's root `pyproject.toml` is the single
+source of truth for the pins (Python 3.12, PyTorch 2.11 CUDA-13 build, warp-lang 1.17,
+newton 1.8.0.dev0, usd-exchange 3.0.1, every workspace extension installed editable); the
+`importers` extra adds the MJCF/URDF importers that `tools/mjcf_to_usd.py` runs offline. The
+checkout lands in `IsaacLab/` beside this repository and is not tracked. `gcc` must be present for
+`torch.compile` kernel builds (standard on any development machine).
 
 ### 2. Data: the RP1 model and the retargeted LAFAN1 library
 
@@ -132,7 +129,7 @@ robot has its own checkpoints, motion library (`data/lafan1_<robot>/`) and asset
 fails with that advice instead of a tensor-shape error.
 
 ```bash
-python supermimic/train.py --robot rp1 --log_dir logs/rp1_lafan1_v2      # long runs: tmux
+python supermimic/train.py --robot rp1 --log_dir logs/rp1_lafan1_v2      # long runs: ./run_train.sh rp1_lafan1_v2 --robot rp1 (detached tmux)
 python supermimic/evaluate.py --robot rp1 --run_dir logs/rp1_lafan1_v2 --watch           # scores every new checkpoint on all 77 clips -> eval.csv
 python supermimic/evaluate.py --robot rp1 --ckpt logs/rp1_lafan1_v2/ckpt_XXXXXX.pt --motion walk1_subject1 --visualizer newton_gl   # live playback in the Newton viewer
 python tools/plot.py logs/rp1_lafan1_v2 --out results/rp1_curve.png      # robot/clip count from logs/<run>/args.json
@@ -224,9 +221,9 @@ hyperparameter with the paper comparison; each robot needs its own checkpoints.
   the clip end (bootstrapped, not terminal).
 * Do not run under a virtual-memory `ulimit -v`: Isaac Lab + Warp reserve ~430 GB of *virtual*
   address space (CUDA VA reservations; RSS ~3 GB) and Warp's CUDA-graph capture needs its mempool,
-  which cannot initialize under such a limit. Cap memory with the container's cgroup
-  (`--memory`) instead. Rootless docker ignores `--cpuset-cpus`; pin CPUs with `taskset`
-  (`CPUS=...` in `run_train.sh`).
+  which cannot initialize under such a limit. Cap memory with a cgroup scope instead
+  (`systemd-run --scope -p MemoryMax=128G ...`). Pin CPU cores with `taskset`
+  (`CPUS=0-23 ./run_train.sh ...`).
 * Asset import: the kit-less URDF/MJCF importers fail inside a running Isaac Lab process
   (`PhysxJointAPI` schema not registered), so the USD is converted once, offline, by
   `tools/mjcf_to_usd.py` (registers the importer's schema plugin first) and spawned with

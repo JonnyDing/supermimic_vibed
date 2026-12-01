@@ -8,11 +8,10 @@ Unofficial reproduction of SuperMimic (differentiable world model for humanoid m
 
 ## Environment
 
-Everything runs **inside the long-lived `supermimic` Docker container** (repo mounted at `/workspace/supermimic`, or `$SUPERMIMIC_WORKSPACE` — `run_container.sh` and `run_train.sh` read that variable), not on the host. Isaac Lab (`IsaacLab/`), `data/`, `logs/` and `.cache/` are untracked and generated; `assets/<robot>/` is the single home for model files: the tracked URDF, MJCF, calibration, constants and license, plus the git-ignored STL meshes under `assets/<robot>/meshes/` (fetched by `tools/download_rp1.sh`; `data/` holds no robot model files). No script hardcodes a home directory: GMR's checkout comes from `$GMR_DIR` (`tools/retarget_rp1.py`), every data/log path is derived from the repository location by `supermimic/robot_registry.py`.
+Everything runs in the host conda env **`supermimic`** (Python 3.12; Isaac Lab 3 kit-less installed editable from the repo-local `IsaacLab/` checkout by `tools/setup.sh`; every command below assumes `conda activate supermimic`). Isaac Lab (`IsaacLab/`), `data/`, `logs/` and `.cache/` are untracked and generated; `assets/<robot>/` is the single home for model files: the tracked URDF, MJCF, calibration, constants and license, plus the git-ignored STL meshes under `assets/<robot>/meshes/` (fetched by `tools/download_rp1.sh`; `data/` holds no robot model files). No script hardcodes a home directory: GMR's checkout comes from `$GMR_DIR` (`tools/retarget_rp1.py`), every data/log path is derived from the repository location by `supermimic/robot_registry.py`.
 
 ```bash
-tools/setup.sh                     # clone IsaacLab @ 46d6cc3, build kit-less image + supermimic:latest
-docker/run_container.sh 0 128g     # start container (GPU index, memory cap)
+tools/setup.sh                     # conda env (default name supermimic): IsaacLab @ 46d6cc3, kit-less, pip wheels only
 tools/download_rp1.sh              # RP1 model files straight into assets/rp1/ (meshes included)
 ```
 
@@ -22,18 +21,18 @@ Every entry point takes `--robot` (`rp1` is the only profile on this branch; `su
 has its own checkpoints, clips (`data/lafan1_<robot>/`: 77 for RP1) and assets.
 
 ```bash
-docker exec supermimic python tools/test_env.py --robot <robot>            # sanity check: torch FK vs simulator (~1e-6)
-docker exec supermimic python tools/bench.py --robot <robot>               # offline world-model/policy update benchmark
-CPUS=0-23 ./run_train.sh <run> --robot <robot>                            # train in tmux session <run>; extra args go to train.py
-docker exec -it supermimic tmux attach -t <run>
-docker exec supermimic python supermimic/evaluate.py --robot <robot> --run_dir logs/<run> --watch   # score each new checkpoint
-docker exec supermimic python supermimic/evaluate.py --robot <robot> --run_dir logs/<run> --ckpt <ckpt.pt> --record traj.npz
+python tools/test_env.py --robot <robot>                       # sanity check: torch FK vs simulator (~1e-6)
+python tools/bench.py --robot <robot>                          # offline world-model/policy update benchmark
+CPUS=0-23 ./run_train.sh <run> --robot <robot>                 # train in a detached tmux session <run>; extra args go to train.py
+tmux attach -t <run>                                           # watch a training run
+python supermimic/evaluate.py --robot <robot> --run_dir logs/<run> --watch   # score each new checkpoint
+python supermimic/evaluate.py --robot <robot> --run_dir logs/<run> --ckpt <ckpt.pt> --record traj.npz
 python supermimic/evaluate.py --robot <robot> --ckpt <ckpt.pt> --motion <clip> --visualizer newton_gl   # watch one clip live in the Newton viewer (--visualizer comes from add_launcher_args)
-docker exec supermimic python tools/render.py traj.npz out.mp4 --clips <clip> --seconds 10   # robot from the npz, or --robot
-docker exec supermimic python tools/plot.py logs/<run> --out results/success_curve.png       # robot/clip count from logs/<run>/args.json
+python tools/render.py traj.npz out.mp4 --clips <clip> --seconds 10   # robot from the npz, or --robot
+python tools/plot.py logs/<run> --out results/success_curve.png       # robot/clip count from logs/<run>/args.json
 ```
 
-Sim-to-sim in standalone Newton (no Isaac Lab; runs in the host `supermimic` conda env, same metrics as `evaluate.py`):
+Sim-to-sim in standalone Newton (no Isaac Lab import; same conda env, same metrics as `evaluate.py`):
 `python tools/sim2sim_newton.py --robot <robot> --ckpt logs/<run>/ckpt_XXXXXX.pt [--motion <clip>] [--motion_dir DIR] [--num_envs N] [--headless]` (defaults to one env per clip of the robot, or 1 env with `--motion`; explicit multiple envs repeat the selected motion; without `--headless` it opens Newton's GL viewer; results print to stdout). GPU contact ordering makes runs nondeterministic: the marginal clip `fallAndGetUp2_subject2` can flip between pass and fail.
 
 Deployment (`deploy/`, export side only): `python deploy/export.py --robot rp1 --ckpt logs/<run>/ckpt_XXXXXX.pt --clip walk1_subject1 --out deploy/assets/rp1_walk1` (supermimic env) writes `policy.onnx` (fp32) + motion/trace npz. `deploy/README.md` documents the artifact protocol (obs 90, goal 710, 28 actions; `goal_static`/`goal_window_R`, the goal rebuilt per step from the IMU) and the controller checklist — the RP1 hardware loop (RoboParty low-level SDK) is still to be ported; the SDK controller and trace-replay verifier for the first reproduction robot were removed with its profile and live in git history.
@@ -55,7 +54,7 @@ Training loop (`supermimic/train.py`, Algorithm A.1) per iteration: collect sim 
 
 ## Gotchas
 
-- Do not use `ulimit -v`: Isaac Lab/Warp reserve ~430 GB of virtual address space; cap memory with the container cgroup instead. Rootless docker ignores `--cpuset-cpus`; use `CPUS=` (taskset) in `run_train.sh`.
+- Do not use `ulimit -v`: Isaac Lab/Warp reserve ~430 GB of virtual address space; cap memory with a cgroup scope instead (`systemd-run --scope -p MemoryMax=...`). Pin cores with `CPUS=` (taskset) in `run_train.sh`.
 - Kit-less URDF/MJCF importers fail inside a running Isaac Lab process, so the USD is converted offline (`tools/mjcf_to_usd.py --robot <robot>`); don't import assets at runtime.
 - Model files live only in `assets/<robot>/` — `tools/download_rp1.sh` and `tools/urdf_to_mjcf.py` write there directly (the MJCF references `meshes/` relatively, so the directory must stay self-contained). The old `data/<robot>_description/` download location and the `tools/sync_robot_assets.py` vendoring step are gone; meshes are git-ignored, so a fresh checkout runs `download_rp1.sh` once.
 - The robot is process-wide and read once: a module that imports `supermimic.active_robot` before `--robot` is applied silently gets the default (`rp1`). In every script, `select(args.robot)` precedes those imports (see `tools/sim2sim_newton.py`, which also stays importable from `deploy/export.py`).
