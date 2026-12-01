@@ -145,9 +145,9 @@ python deploy/export.py --robot rp1 --ckpt "$CK" --clip walk1_subject1 --out dep
 
 `XXXXXX` is the iteration of a saved checkpoint (`train.py` writes every 2000 iterations; the eval
 watcher scores each and appends one row to `logs/<run>/eval.csv`). Start new runs in a **fresh log
-directory**: the existing `logs/rp1_lafan1` and `logs/rp1_lafan1_resume120000` runs predate the
-acceleration-only-world-model + strided-goal rebase, and this branch refuses their checkpoints with
-an explicit error (tag `legacy/pre-rebase-main` still loads them).
+directory**: the existing `logs/rp1_lafan1_resume120000` run (kept at its final `ckpt_320000.pt`)
+predates the acceleration-only-world-model + strided-goal rebase, and this branch refuses its
+checkpoints with an explicit error (tag `legacy/pre-rebase-main` still loads them).
 
 A new robot is one module exporting the profile contract listed in `supermimic/robot_registry.py`
 (`ROBOT_CFG`, `JOINT_NAMES`, `TRACKED_BODIES`, `COM_BODY`, `motor_params`, `action_scale`,
@@ -164,8 +164,9 @@ equal.
 
 ## Result (RP1, 77 clips, one RTX 4090)
 
-The RP1 training history on this machine (`logs/rp1_lafan1` + `logs/rp1_lafan1_resume120000`, two
-segments, 320,000 iterations) predates the strided-goal rebase, so its checkpoints do not load on
+The RP1 training history on this machine (320,000 iterations in two segments, recorded in
+`logs/rp1_lafan1_resume120000`, of which only the final checkpoint is kept) predates the
+strided-goal rebase, so its checkpoints do not load on
 the current branch and no post-rebase evaluation table exists yet — a fresh run produces
 `eval.csv` per checkpoint automatically. The strongest verified pre-rebase datapoint: checkpoint
 `026000` tracked **all 12 walking clips from frame zero** (ad-hoc eval via `--motion_dir` subsets;
