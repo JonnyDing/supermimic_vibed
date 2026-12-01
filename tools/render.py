@@ -1,6 +1,7 @@
 """Render recorded evaluation trajectories (supermimic/evaluate.py --record) with MuJoCo (EGL).
 
-The simulated robot is drawn solid; the reference motion is a translucent ghost.
+The simulated robot is drawn solid; the reference motion is a translucent ghost. The robot comes from
+the npz (evaluate.py records it) or from --robot, and its MJCF is the profile's training model.
 Usage: MUJOCO_GL=egl python tools/render.py traj.npz out.mp4 --clips dance1_subject1 jumps1_subject1 --seconds 12
 """
 
@@ -8,6 +9,7 @@ import argparse
 import os
 import re
 import subprocess
+import sys
 
 os.environ.setdefault("MUJOCO_GL", "egl")
 # use the NVIDIA EGL vendor (GPU) rather than Mesa's CPU rasterizer when the image does not register it
@@ -19,13 +21,17 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
-MJCF = os.path.join(ROOT, "data", "g1_description", "g1_29dof.xml")
+sys.path.insert(0, ROOT)
+from supermimic.robot_registry import DEFAULT, add_robot_arg, mjcf_path
+from supermimic.robot_registry import names as robot_names
 
 
-def two_robot_xml() -> str:
-    xml = open(MJCF).read()
-    xml = re.sub(r'meshdir="[^"]*"', 'meshdir="' + os.path.join(ROOT, 'data', 'g1_description') + '/"', xml)
-    body = xml[xml.index('<body name="pelvis"') : xml.index("</worldbody>")]
+def two_robot_xml(mjcf: str) -> str:
+    """The profile's MJCF with a second, translucent copy of the robot appended to the worldbody."""
+    xml = open(mjcf).read()
+    xml = re.sub(r'meshdir="[^"]*"', 'meshdir="' + os.path.dirname(os.path.abspath(mjcf)) + '/"', xml)
+    root = re.search(r"<worldbody>.*?<body name=\"([^\"]+)\"", xml, flags=re.S).group(1)  # the root body
+    body = xml[xml.index(f'<body name="{root}"') : xml.index("</worldbody>")]
     ghost = re.sub(r' name="([^"]+)"', r' name="ref_\1"', body)
     ghost = re.sub(r'rgba="[^"]*"', 'rgba="0.35 0.65 1.0 0.25"', ghost)
     ghost = re.sub(r' (contype|conaffinity|group)="[^"]*"', "", ghost)
@@ -59,11 +65,22 @@ def main():
     ap.add_argument("--height", type=int, default=540)
     ap.add_argument("--title", type=str, default="")
     ap.add_argument("--global_ghost", action="store_true", help="draw the reference at its global xy instead of anchored to the robot")
+    add_robot_arg(ap, default=None, help="robot profile (default: the one recorded in the npz; --robot overrides it)")
     a = ap.parse_args()
 
     d = dict(np.load(a.traj))
+    recorded = str(d["robot"]) if "robot" in d else None  # evaluate.py --record writes it; older npz do not
+    robot = a.robot or recorded or DEFAULT
+    if robot not in robot_names():
+        raise SystemExit(f"Unknown robot '{robot}'. Known robots: {', '.join(robot_names())}.")
+    nj = int(d["q"].shape[-1])  # joints per frame, from the recorded state
+    mjcf = mjcf_path(robot)
     names = list(d["names"])
-    model = mujoco.MjModel.from_xml_string(two_robot_xml())
+    model = mujoco.MjModel.from_xml_string(two_robot_xml(mjcf))
+    if model.nq != 2 * (7 + nj):
+        raise SystemExit(f"{mjcf} has {model.nq} coordinates, but the trajectory has {nj} joints per robot "
+                         f"(2 x (7 + {nj}) expected). Wrong --robot for this npz?"
+                         f" (recorded robot: {recorded or 'unknown, pass --robot'})")
     model.vis.headlight.ambient[:] = 0.45
     model.vis.headlight.diffuse[:] = 0.55
     data = mujoco.MjData(model)
@@ -78,6 +95,7 @@ def main():
         stdin=subprocess.PIPE,
     )  # fmt: skip
     stride = int(round(50 / a.fps))
+    g = 7 + nj  # the ghost's root begins after the robot's free joint (7) and its njoint hinges
     for clip in clips:
         c = names.index(clip)
         T = d["root_p"].shape[0]
@@ -92,12 +110,12 @@ def main():
             f = int(d["f"][tt, c])
             data.qpos[0:3] = d["root_p"][tt, c]
             data.qpos[3:7] = d["root_quat"][tt, c]
-            data.qpos[7:36] = d["q"][tt, c]
-            data.qpos[36:39] = d["ref_root_p"][f]
+            data.qpos[7:7 + nj] = d["q"][tt, c]
+            data.qpos[g:g + 3] = d["ref_root_p"][f]
             if not a.global_ghost:  # anchor the reference to the robot's xy, as the tracking reward does
-                data.qpos[36:38] = d["root_p"][tt, c][:2]
-            data.qpos[39:43] = _mat_to_quat(d["ref_root_R"][f])
-            data.qpos[43:72] = d["ref_q"][f]
+                data.qpos[g:g + 2] = d["root_p"][tt, c][:2]
+            data.qpos[g + 3:g + 7] = _mat_to_quat(d["ref_root_R"][f])
+            data.qpos[g + 7:g + 7 + nj] = d["ref_q"][f]
             mujoco.mj_kinematics(model, data)
             cam.lookat[:] = [data.qpos[0], data.qpos[1], 0.75]
             renderer.update_scene(data, camera=cam)
@@ -106,7 +124,7 @@ def main():
             label = f"{a.title}  {clip}  t={(f - int(d['clip_start'][c])) * 0.02:5.1f}s"
             if fell_at is not None:
                 label += "  [terminated]"
-            for xy, txt in (((16, 12), label), ((16, a.height - 38), "solid: simulated G1 policy (Isaac Lab + MuJoCo-Warp)   blue ghost: reference")):
+            for xy, txt in (((16, 12), label), ((16, a.height - 38), f"solid: simulated {robot.upper()} policy (Isaac Lab + MuJoCo-Warp)   blue ghost: reference")):
                 bb = draw.textbbox(xy, txt, font=font)
                 draw.rectangle((bb[0] - 6, bb[1] - 4, bb[2] + 6, bb[3] + 4), fill=(255, 255, 255))
                 draw.text(xy, txt, fill=(20, 20, 20), font=font)

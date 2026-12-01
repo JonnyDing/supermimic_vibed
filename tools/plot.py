@@ -1,10 +1,19 @@
-"""Success curves for a run: evaluation return, failed clips, and training return vs wall-clock time."""
+"""Success curves for a run: evaluation return, failed clips, and training return vs wall-clock time.
+
+The robot and the clip count come from <run_dir>/args.json (what train.py recorded), so the same
+figure code labels a G1 run and an RP1 run: python tools/plot.py logs/rp1_lafan1
+"""
 
 import argparse
 import csv
+import json
 import os
+import sys
 
 import matplotlib
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from supermimic.robot_registry import DEFAULT, add_robot_arg, motion_dir
 
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
@@ -39,14 +48,25 @@ def main():
     ap.add_argument("run_dir")
     ap.add_argument("--out", default=None)
     ap.add_argument("--target", type=float, default=0.82)
+    add_robot_arg(ap, default=None, help="override the robot recorded in <run_dir>/args.json")
+    ap.add_argument("--clips", type=int, default=None, help="clip count in the labels (default: CSVs in the run's motion_dir)")
     a = ap.parse_args()
+    run_args = {}
+    if os.path.exists(os.path.join(a.run_dir, "args.json")):
+        run_args = json.load(open(os.path.join(a.run_dir, "args.json")))
+    robot = a.robot or run_args.get("robot") or DEFAULT  # runs trained before --robot recorded None
+    md = run_args.get("motion_dir") or motion_dir(robot)
+    n = a.clips or (len([f for f in os.listdir(md) if f.endswith(".csv")]) if os.path.isdir(md) else 0)
+    if not n:
+        ap.error(f"cannot tell how many clips this run was evaluated on ({md} does not exist); pass --clips N")
+    print(f"{a.run_dir}: robot {robot}, {n} clips ({md})")
     ev = read(os.path.join(a.run_dir, "eval.csv"))
     tr = read(os.path.join(a.run_dir, "train_log.csv"))
     ev.sort(key=lambda r: int(r["iteration"]))
     fig, axes = plt.subplots(1, 3, figsize=(15, 4.2), facecolor=SURF)
     # (a) evaluation return
     ax = axes[0]
-    style(ax, "(a) Evaluation normalized return, 40 LAFAN1 clips", "normalized return")
+    style(ax, f"(a) Evaluation normalized return, {n} {robot.upper()} LAFAN1 clips", "normalized return")
     if ev:
         x = [float(r["train_wall_h"]) for r in ev]
         y = [float(r["norm_return"]) for r in ev]
@@ -60,11 +80,11 @@ def main():
     ax.axhline(a.target, color=REF, lw=1, ls="--", zorder=1)
     ax.text(0.01, a.target + 0.01, f"target {a.target} (paper Fig. 4a)", transform=ax.get_yaxis_transform(), fontsize=8, color=INK2)
     ax.plot([1.2], [0.82], marker="D", ms=7, color=REF, mec=SURF, zorder=4)
-    ax.annotate("paper: 0.82 at 1.2 h (H100)", (1.2, 0.82), xytext=(-60, -22), textcoords="offset points", fontsize=8, color=INK2)
+    ax.annotate("paper G1: 0.82 at 1.2 h (H100)", (1.2, 0.82), xytext=(-60, -22), textcoords="offset points", fontsize=8, color=INK2)
     ax.set_ylim(0, 1)
     # (b) failed clips
     ax = axes[1]
-    style(ax, "(b) Failed clips in evaluation (of 40)", "clips terminated early")
+    style(ax, f"(b) Failed clips in evaluation (of {n})", "clips terminated early")
     if ev:
         x = [float(r["train_wall_h"]) for r in ev]
         y = [int(r["n_failed"]) for r in ev]
@@ -72,10 +92,10 @@ def main():
         ax.annotate(f"{y[-1]}", (x[-1], y[-1]), xytext=(6, 4), textcoords="offset points", fontsize=8, color=INK)
         zero = next((i for i, v in enumerate(y) if v == 0), None)
         if zero is not None:
-            ax.annotate(f"40/40 succeed at {x[zero]:.2f} h\n(it {ev[zero]['iteration']}, saved {ev[zero]['saved_at'][11:16]} UTC)",
+            ax.annotate(f"{n}/{n} succeed at {x[zero]:.2f} h\n(it {ev[zero]['iteration']}, saved {ev[zero]['saved_at'][11:16]} UTC)",
                         (x[zero], 0), xytext=(-150, 70), textcoords="offset points", fontsize=8, color=INK,
                         arrowprops=dict(arrowstyle="-", color=INK2, lw=0.8))  # fmt: skip
-    ax.set_ylim(-0.5, 40.5)
+    ax.set_ylim(-0.5, n + 0.5)
     # (c) training return
     ax = axes[2]
     style(ax, "(c) Training-episode normalized return", "mean normalized return per episode")
