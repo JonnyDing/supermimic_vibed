@@ -4,7 +4,9 @@ import unittest
 
 import torch
 
-from supermimic.networks import WorldModel
+from supermimic.active_robot import NUM_J
+from supermimic.dimensions import XI_DIM
+from supermimic.networks import WM_OUT, WorldModel
 from supermimic.rotations import so3_exp
 
 
@@ -12,7 +14,7 @@ def random_state(B, g):
     p = torch.randn(B, 3, generator=g)
     R = so3_exp(torch.randn(B, 3, generator=g))
     return (p, R, torch.randn(B, 3, generator=g), torch.randn(B, 3, generator=g),
-            torch.randn(B, 29, generator=g), torch.randn(B, 29, generator=g))  # fmt: skip
+            torch.randn(B, NUM_J, generator=g), torch.randn(B, NUM_J, generator=g))  # fmt: skip
 
 
 class WorldModelTest(unittest.TestCase):
@@ -21,15 +23,15 @@ class WorldModelTest(unittest.TestCase):
         self.wm = WorldModel(hidden=(16,))  # zero-initialized output layer -> prediction = out_norm.mean
 
     def predict(self, S, d):
-        """Make the network output exactly the increments ``d`` (B, 35)."""
+        """Make the network output exactly the increments ``d`` (B, WM_OUT)."""
         self.wm.out_norm.mean.copy_(d[0])
-        a = torch.zeros(S[0].shape[0], 29)
-        return self.wm.step(S, a, torch.zeros(S[0].shape[0], 33))
+        a = torch.zeros(S[0].shape[0], NUM_J)
+        return self.wm.step(S, a, torch.zeros(S[0].shape[0], XI_DIM))
 
     def test_semi_implicit_integration(self):
         S = random_state(1, self.g)
         p, R, v, w, q, qd = S
-        d = torch.randn(1, 35, generator=self.g)
+        d = torch.randn(1, WM_OUT, generator=self.g)
         p1, R1, v1, w1, q1, qd1 = self.predict(S, d)
         dv, dw, dqd = R @ d[:, 0:3, None], R @ d[:, 3:6, None], d[:, 6:]
         c, dt = self.wm.c, self.wm.dt
@@ -44,7 +46,7 @@ class WorldModelTest(unittest.TestCase):
 
     def test_targets_invert_velocity_update(self):
         S = random_state(1, self.g)
-        d = torch.randn(1, 35, generator=self.g)
+        d = torch.randn(1, WM_OUT, generator=self.g)
         S1 = self.predict(S, d)
         torch.testing.assert_close(WorldModel.targets(S, S1), d, atol=1e-5, rtol=1e-5)
 

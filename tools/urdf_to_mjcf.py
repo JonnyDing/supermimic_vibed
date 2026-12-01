@@ -1,6 +1,6 @@
 """Compile a robot's URDF to its training MJCF with a free-floating root body (same kinematics and inertias).
 
-    python tools/urdf_to_mjcf.py --robot g1     # data/g1_description/*.urdf -> the *.xml beside it
+    python tools/urdf_to_mjcf.py --robot rp1   # data/rp1_description/*.urdf -> the *.xml beside it
 
 The source URDF defaults to the only .urdf in the robot's description, and the output to the only .xml in
 data/<robot>_description (a new <stem>.xml when there is none): generation always writes to the download

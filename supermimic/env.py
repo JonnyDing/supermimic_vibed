@@ -30,7 +30,7 @@ from .rotations import mat_to_quat, quat_to_mat, so3_exp
 
 @configclass
 class TrackingSceneCfg(InteractiveSceneCfg):
-    # Use the official asset cached by download_data.sh, avoiding OmniClient's S3 download at startup.
+    # Use the official asset cached by tools/download_ground.sh, avoiding OmniClient's S3 download at startup.
     ground = AssetBaseCfg(
         prim_path="/World/ground",
         spawn=sim_utils.GroundPlaneCfg(usd_path=f"{DATA_DIR}/ground/default_ground_plane.usda"),

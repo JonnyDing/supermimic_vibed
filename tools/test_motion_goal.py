@@ -4,10 +4,11 @@ import unittest
 
 import torch
 
+from supermimic.active_robot import NUM_J
 from supermimic.motion import ACTOR_GOAL_DIM, GOAL_FRAMES, GOAL_STRIDE, WM_GOAL_DIM, MotionLib
 
-PER_FRAME = 29 + 29 + 3 + 3 + 3 + 6  # q, 0.1*qd, ref displacement, ref v, ref w, rel ori
-VEL = (slice(29, 58), slice(61, 67))  # 0.1*qd and ref root v, w within one frame
+PER_FRAME = NUM_J + NUM_J + 3 + 3 + 3 + 6  # q, 0.1*qd, ref displacement, ref v, ref w, rel ori
+VEL = (slice(NUM_J, 2 * NUM_J), slice(2 * NUM_J + 3, 2 * NUM_J + 9))  # 0.1*qd and ref root v, w within one frame
 
 
 def yaw(a):
@@ -29,7 +30,7 @@ class MotionGoalTest(unittest.TestCase):
         lib.root_w = lib.root_v * 0.2
         lib.root_v_local = (lib.root_R.transpose(-1, -2) @ lib.root_v[..., None])[..., 0]
         lib.root_w_local = (lib.root_R.transpose(-1, -2) @ lib.root_w[..., None])[..., 0]
-        lib.q = t[:, None] * 0.01 + torch.arange(29, dtype=torch.float32)[None, :] * 0.01
+        lib.q = t[:, None] * 0.01 + torch.arange(NUM_J, dtype=torch.float32)[None, :] * 0.01
         lib.qd = lib.q + 2
         # robot root pose, deliberately off the reference
         self.p = torch.tensor([[0.3, -0.2, 0.75], [1.0, 0.5, 0.6], [0.0, 0.0, 0.8]])
@@ -47,7 +48,7 @@ class MotionGoalTest(unittest.TestCase):
                 fut, rec = min(req, end), req <= end
                 feats.append(torch.cat((
                     lib.q[fut],
-                    lib.qd[fut] * 0.1 if rec else torch.zeros(29),
+                    lib.qd[fut] * 0.1 if rec else torch.zeros(NUM_J),
                     Ht @ (lib.root_p[fut] - lib.root_p[frame]),
                     lib.root_v_local[fut] if rec else torch.zeros(3),
                     lib.root_w_local[fut] if rec else torch.zeros(3),
@@ -83,7 +84,7 @@ class MotionGoalTest(unittest.TestCase):
                 if frame + 1 + i * GOAL_STRIDE > end:  # padded slot: final pose, zero velocity
                     for sl in VEL:
                         self.assertEqual(torch.count_nonzero(per[b, i, sl]).item(), 0)
-                    torch.testing.assert_close(per[b, i, :29], self.lib.q[end])
+                    torch.testing.assert_close(per[b, i, :NUM_J], self.lib.q[end])
 
     def test_queries_do_not_mutate_source_or_reference_state(self):
         lib = self.lib

@@ -1,7 +1,7 @@
 #!/bin/bash
 # Start the long-lived 'supermimic' container with one GPU and the repository mounted.
 # Usage: docker/run_container.sh [GPU_INDEX] [MEMORY_LIMIT]
-# SUPERMIMIC_WORKSPACE overrides the in-container mount point (run_train.sh and tools/download_data.sh read the same variable).
+# SUPERMIMIC_WORKSPACE overrides the in-container mount point (run_train.sh reads the same variable).
 set -euo pipefail
 GPU=${1:-0}
 MEM=${2:-128g}

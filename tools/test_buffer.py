@@ -3,6 +3,7 @@ import unittest
 import torch
 
 from supermimic.buffer import FIELDS, ReplayBuffer
+from supermimic.dimensions import STATE_DIM
 
 
 class ReplayBufferTest(unittest.TestCase):
@@ -22,7 +23,7 @@ class ReplayBufferTest(unittest.TestCase):
 
         window = buffer.sample_windows(B=3, k=8)
 
-        self.assertEqual(window["s"].shape, (3, 8, 71))
+        self.assertEqual(window["s"].shape, (3, 8, STATE_DIM))
         self.assertEqual(window["mask"].shape, (3, 8))
         self.assertTrue(window["mask"].all())
 

@@ -36,8 +36,8 @@ DATA_DIR = os.path.join(REPO, "data")
 ASSETS_DIR = os.path.join(REPO, "assets")  # robot model descriptions that ship with the code
 
 ENV_VAR = "SUPERMIMIC_ROBOT"
-DEFAULT = "g1"
-PROFILES = {"g1": ".robot", "rp1": ".rp1"}  # --robot name -> profile module inside the supermimic package
+DEFAULT = "rp1"
+PROFILES = {"rp1": ".rp1"}  # --robot name -> profile module inside the supermimic package
 
 CONTRACT = ("NAME", "MJCF_PATH", "USD_PATH", "ROBOT_CFG", "JOINT_NAMES", "TRACKED_BODIES", "COM_BODY",
             "MOTION_DIR", "motor_params", "action_scale", "default_joint_pos_list")  # fmt: skip
@@ -82,7 +82,7 @@ def clips(robot: str) -> list[str]:
     """Clip names (CSV stems) available for a robot, sorted."""
     d = motion_dir(robot)
     if not os.path.isdir(d):
-        raise SystemExit(f"No motion library for robot '{robot}': {d} does not exist. See tools/download_data.sh "
+        raise SystemExit(f"No motion library for robot '{robot}': {d} does not exist. See tools/download_rp1.sh "
                          f"and tools/retarget_rp1.py.")
     return sorted(os.path.splitext(f)[0] for f in os.listdir(d) if f.endswith(".csv"))
 
@@ -137,7 +137,7 @@ def apply(args) -> str:
 def check_robot(ckpt_args, robot: str | None = None, where: str = "This checkpoint") -> str:
     """Fail early when a checkpoint belongs to another robot: network widths and gains differ per robot."""
     robot = _check(robot or os.environ.get(ENV_VAR, DEFAULT))
-    trained = (ckpt_args or {}).get("robot") or DEFAULT  # runs trained before --robot existed recorded nothing (or None): all G1
+    trained = (ckpt_args or {}).get("robot") or DEFAULT  # runs trained before --robot existed recorded nothing (all are pre-rebase legacy)
     if trained != robot:
         raise SystemExit(f"{where} was trained on robot '{trained}', not '{robot}'. Every robot needs its own "
                          f"checkpoints (joint count, observation and goal widths differ): pass --robot {trained}.")

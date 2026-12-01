@@ -5,13 +5,12 @@ __pycache__/
 build_*.log
 # upstream checkout (pinned commit cloned by tools/setup.sh)
 IsaacLab/
-# third-party data (downloaded by tools/download_data.sh) and generated assets
+# third-party data (downloaded by tools/download_rp1.sh and the retarget pipeline) and generated assets
 # (bare `data` also covers a worktree symlink, which `data/` would not match)
 data
 # training runs: checkpoints, logs
 logs/
 *.pt
-!checkpoints/lafan1_g1_it10000.pt
 # rendered videos and recorded trajectories (derived from CC BY-NC-ND LAFAN1 motions)
 *.mp4
 *.npz

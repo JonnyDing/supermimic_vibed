@@ -6,8 +6,7 @@ from Newton's CollisionPipeline. Env i tracks clip i % <clips of that robot> wit
 supermimic/evaluate.py (each clip once from frame 0, friction 1.0, no noise, deterministic; failure =
 training termination), so norm_return / n_failed compare to eval.csv.
 
-    python tools/sim2sim_newton.py --robot g1  --ckpt logs/<run>/ckpt_XXXXXX.pt --headless
-    python tools/sim2sim_newton.py --robot g1  --ckpt logs/<run>/ckpt_XXXXXX.pt --motion dance1_subject1
+    python tools/sim2sim_newton.py --robot rp1 --ckpt logs/rp1_lafan1_v2/ckpt_XXXXXX.pt --headless
     python tools/sim2sim_newton.py --robot rp1 --ckpt logs/rp1_lafan1_v2/ckpt_XXXXXX.pt --motion walk1_subject1
 
 Checkpoints must be from this architecture; the pre-rebase runs under logs/ exit with an explicit error
@@ -92,7 +91,7 @@ class Simulator:
             self.clip = torch.full((num_envs,), self.motion.names.index(motion), dtype=torch.long, device=self.dev)
         self.clip_end = self.motion.clip_end[self.clip]
 
-        # one robot per world, the profile's PD actuators (BeyondMimic gains on G1, PartyMimic on RP1)
+        # one robot per world, the profile's PD actuators (PartyMimic gains on RP1)
         rb = newton.ModelBuilder()
         newton.solvers.SolverMuJoCo.register_custom_attributes(rb)
         rb.default_shape_cfg.mu, rb.default_shape_cfg.ke, rb.default_shape_cfg.kd = FRICTION, CONTACT_KE, CONTACT_KD

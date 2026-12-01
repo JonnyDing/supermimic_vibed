@@ -89,5 +89,3 @@ class RobotKinematics:
             torch.stack([W[i] for i in idx], -2),
         )
 
-
-G1Kinematics = RobotKinematics  # compatibility for existing G1 tools

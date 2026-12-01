@@ -155,8 +155,8 @@ def _imag_step(S, o_hist, a_prev, f, xi, xi_n, g):
     f1 = f + 1
     o1 = mdp.add_noise(mdp.obs(S1, a, xi))
     o_hist = torch.cat((o_hist[:, 1:], o1.unsqueeze(1)), 1)
-    g1, gw1 = motion.goal(f1, S1[0], S1[1])  # the relative-orientation terms carry gradient through S1
-    return S1, a, o_hist, f1, g1, gw1
+    ga, gw = motion.goal(f1, S1[0], S1[1])  # the relative-orientation terms carry gradient through S1
+    return S1, a, o_hist, f1, ga, gw
 
 
 def _reward_term(S, f, a, a_prev):

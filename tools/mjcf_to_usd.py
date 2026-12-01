@@ -1,6 +1,5 @@
 """Convert a training MJCF to USD with the standalone Isaac Sim MJCF importer (no Kit).
 
-    python tools/mjcf_to_usd.py --robot g1     # -> data/g1_usd
     python tools/mjcf_to_usd.py --robot rp1    # -> data/rp1_usd
 
 Converts the MJCF the profile actually loads (supermimic/robot_registry.mjcf_path: assets/<robot>/ when

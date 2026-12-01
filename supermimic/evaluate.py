@@ -4,7 +4,7 @@ Each motion plays once from its first frame with friction 1.0, no domain randomi
 observation or action noise. A motion fails if the rollout triggers the training termination.
 Normalized return is the undiscounted reward sum divided by its maximum attainable value.
 
-    python supermimic/evaluate.py --robot g1  --ckpt logs/<run>/ckpt_XXXXXX.pt --motion dance1_subject1 --visualizer newton_gl
+    python supermimic/evaluate.py --robot rp1 --ckpt logs/rp1_lafan1_v2/ckpt_XXXXXX.pt --motion walk1_subject1 --visualizer newton_gl
     python supermimic/evaluate.py --robot rp1 --run_dir logs/rp1_lafan1_v2 --watch
 
 Run as a watcher: add ``--watch`` to a ``--run_dir``. ``--robot`` selects the checkpoint shape, the

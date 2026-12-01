@@ -7,13 +7,12 @@ Writes to --out (default deploy/assets), for the robot given by --robot (each ro
                     gains, defaults and action scale
   <clip>_trace.npz  the clip rolled out in standalone Newton by tools/sim2sim_newton.py: what the robot's LowState would
                     report each step (motor q/dq, pelvis IMU quaternion and gyroscope) and the sim2sim policy actions;
-                    deploy/verify.py replays it through the deploy controller
+                    a hardware controller replays it step by step to check itself against sim2sim before touching the robot
 
-    python deploy/export.py --robot g1  --ckpt logs/lafan1_main/ckpt_014000.pt --clip dance1_subject1
-    python deploy/export.py --robot rp1 --ckpt logs/rp1_lafan1_resume120000/ckpt_320000.pt --clip walk1_subject1
+    python deploy/export.py --robot rp1 --ckpt logs/rp1_lafan1_v2/ckpt_XXXXXX.pt --clip walk1_subject1
 
-The artifacts follow the profile (G1: 29 actions, obs 93, goal 730; RP1: 28, 90, 710). The controller in
-deploy/deploy_g1.py speaks the Unitree SDK and is G1-only; another robot needs its own low-level controller.
+The artifacts follow the profile (RP1: 28 actions, obs 90, goal 710). Every robot's on-hardware loop is
+its own low-level controller; see deploy/README.md.
 """
 
 from __future__ import annotations
@@ -105,9 +104,6 @@ def main():
     np.savez(os.path.join(args.out, f"{args.clip}_trace.npz"), **{k: torch.stack(v).cpu().numpy() for k, v in trace.items()},
              failed=res["n_failed"] > 0, norm_return=res["norm_return"])  # fmt: skip
     print(f"{args.clip}: {len(trace['q'])} steps, norm return {res['norm_return']:.4f}, failed {res['n_failed'] > 0} -> {args.out}")
-    if NAME != "g1":
-        print(f"[note] {NAME} artifacts written; deploy/deploy_g1.py and deploy/verify.py drive a Unitree G1, "
-              f"so this robot still needs its own low-level controller.")  # fmt: skip
 
 
 if __name__ == "__main__":
