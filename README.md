@@ -2,13 +2,15 @@
 
 **Unofficial** reproduction of *SuperMimic: Scaling Humanoid Whole-Body Control with One Differentiable World
 Model* (arXiv 2610.28480) — no official code is released, so everything here is implemented from
-the paper. Target experiment: the controlled LAFAN1 comparison (Fig. 4a): 40 G1-retargeted LAFAN1
-clips (2.45 h), one GPU; the paper reaches evaluation normalized return 0.82 after 1.2 h on an H100.
+the paper. Target experiment: whole-body motion tracking on the **RoboParty RP1** (28 DoF) over a
+locally retargeted LAFAN1 library — 77 clips, 496,595 frames (4.60 h at 30 fps), one GPU.
+For scale, the paper's controlled comparison (Fig. 4a), one tracker for 40 clips, reaches evaluation
+normalized return 0.82 after 1.2 h on an H100.
 
 Author: **Chong Zhang** (ETH Zurich). License: [MIT](LICENSE).
 
 > **Lineage:** this working copy continues [zita-ch/supermimic_vibed](https://github.com/zita-ch/supermimic_vibed)
-> (rebased onto `2a26b2f`) with RoboParty RP1 (28 DoF) support: LAFAN1->RP1 retargeting
+> (rebased onto `2a26b2f`) with RoboParty RP1 as the primary robot: LAFAN1->RP1 retargeting
 > (`tools/retarget_rp1.py`), per-robot profiles (`supermimic/robot_registry.py`), live evaluation
 > playback, standalone-Newton sim2sim and deployment tooling.
 
@@ -18,16 +20,9 @@ Author: **Chong Zhang** (ETH Zurich). License: [MIT](LICENSE).
 > for that: fast and unreviewed. Use it at
 > your own risk.
 
-> **One G1 motion tracker for all 40 LAFAN1 clips, trained in only ~1 GPU-hour**
-> (0.95 h of training on a single RTX PRO 6000, 1.05 h including the checkpoint evaluations that
-> shared the GPU): evaluation return **0.842** with **0/40 failed clips**.
-> For scale, the paper's PPO-in-simulator baseline does not reach return 0.82 within 18 h on up to
-> 8 GPUs.
-
-![SuperMimic G1 tracking LAFAN1 motions](results/supermimic_lafan1_highlight.gif)
-
-*Solid robot: the trained policy simulated in Isaac Lab with MuJoCo-Warp. Blue ghost: the reference
-motion. Clips: dance, jumps, fall-and-get-up, sprint.*
+> **One RP1 tracker for all 77 retargeted LAFAN1 clips** — a single deterministic policy and one
+> shared differentiable world model cover walking, running, jumps, dance and fall-and-get-up; every
+> clip added to `data/lafan1_rp1/` trains the same tracker, which is the paper's point.
 
 Progress and timestamps: [MILESTONES.md](MILESTONES.md).
 
@@ -37,27 +32,30 @@ Progress and timestamps: [MILESTONES.md](MILESTONES.md).
 |---|---|
 | `IsaacLab/` | Isaac Lab `main` @ 46d6cc3 (VERSION 3.0.0), unmodified — cloned by `tools/setup.sh`, not tracked |
 | `docker/` | `Dockerfile`: `supermimic:latest` = `isaac-lab-kitless:main-46d6cc3` (built from `IsaacLab/docker/Dockerfile.kitless`) + tmux, ffmpeg, gcc (for `torch.compile`); `run_container.sh` |
-| `data/` | not tracked; `tools/download_data.sh` fetches LAFAN1 G1 retargets (HF `lvhaidong/LAFAN1_Retargeting_Dataset`) and the G1 URDF/meshes, then builds `g1_29dof.xml` (MJCF) and the USD. Also `lafan1_<robot>/` CSVs, `<robot>_description/` downloads and `<robot>_usd/` conversions |
-| `assets/` | the robot model descriptions that ship with the code: `assets/<robot>/` with the MJCF, URDF, calibration and license, plus a `meshes` symlink into `data/` (`tools/sync_robot_assets.py --robot <robot>`); the profile reads here first |
+| `data/` | not tracked; the per-robot working copies: `lafan1_rp1/` (retargeted 30 fps CSVs — the training library), `lafan1_bvh/` (original LAFAN1 BVHs), `rp1_description/` (downloaded model), `rp1_usd/` (generated USD), `ground/` (Isaac ground-plane cache) |
+| `assets/` | the robot model descriptions that ship with the code: `assets/rp1/` with the MJCF, URDF, calibration, constants and license, plus a `meshes` symlink into `data/` (`tools/sync_robot_assets.py --robot rp1`); the profile reads here first |
 | `supermimic/` | implementation (see below) |
 | `tools/` | setup, asset conversion and syncing, ground-plane cache, tests, benchmark, retargeting, plotting, rendering, failure analysis |
-| `checkpoints/` | `lafan1_g1_it10000.pt`: trained policy + world model (see below) |
-| `deploy/` | ONNX export and the Unitree G1 controller (`deploy/README.md`); exported artifacts go to the untracked `deploy/assets/` |
+| `checkpoints/` | a single legacy reference checkpoint from the first reproduction of the paper comparison (policy + world model); the RP1 flow trains its own |
+| `deploy/` | ONNX export and hardware bring-up (`deploy/README.md`); exported artifacts go to the untracked `deploy/assets/` |
 | `logs/<run>/` | not tracked: `train_log.csv`, `eval.csv`, checkpoints, stdout |
-| `results/` | success curve and highlight GIF (full videos are rendered locally with `tools/render.py`) |
+| `results/` | figures and GIFs from the earlier reference run; full videos are rendered locally with `tools/render.py` |
 
 ## Setup
 
 Neither Isaac Lab nor any data is included in this repository; the steps below fetch them.
 
-**Requirements:** Linux, an NVIDIA GPU (tested: RTX PRO 6000 Blackwell, driver 580 / CUDA 13),
-Docker with the NVIDIA Container Toolkit (`docker run --gpus` must work), ~20 GB of disk for the
-images and ~0.2 GB for the data.
+**Requirements:** Linux, an NVIDIA GPU (trained on: RTX 4090; the upstream image was tested on an
+RTX PRO 6000 Blackwell, driver 580 / CUDA 13), ~0.5 GB for the RP1 data and assets, and either
+Docker with the NVIDIA Container Toolkit (`docker run --gpus` must work, ~20 GB of images) **or** a
+host Python environment with Isaac Lab 3 kit-less installed (on this machine: conda env
+`supermimic`). The RP1 commands below are written without the container prefix; inside the image
+they are identical with `docker exec supermimic` in front.
 
 Physics: Newton with the MuJoCo-Warp solver (`NewtonCfg(MJWarpSolverCfg(...))`), no Kit, no PhysX;
 50 Hz control, 4 substeps of 5 ms, implicitfast integrator, MuJoCo collision pipeline.
 
-### 1. Isaac Lab (kit-less Docker image)
+### 1. Isaac Lab (kit-less Docker image, optional)
 
 The code runs against Isaac Lab 3 `main` at commit
 [`46d6cc3`](https://github.com/isaac-sim/IsaacLab/commit/46d6cc3d7b115906fad12efd372fbf69f4e3d3ed)
@@ -78,108 +76,109 @@ docker build -t supermimic:latest docker/     # + tmux, ffmpeg, gcc
 ```
 
 Then start the long-lived container (repository mounted at `/workspace/supermimic`; set
-`SUPERMIMIC_WORKSPACE` to mount it elsewhere — `run_train.sh` and `tools/download_data.sh` read the same
+`SUPERMIMIC_WORKSPACE` to mount it elsewhere — `run_train.sh` and the download scripts read the same
 variable):
 
 ```bash
 docker/run_container.sh 0 128g     # GPU index 0, 128 GB memory cap
 ```
 
-### 2. Data: LAFAN1 motions and the G1 model
+### 2. Data: the RP1 model and the retargeted LAFAN1 library
 
 | What | Source | License | Goes to |
 |---|---|---|---|
-| 40 LAFAN1 clips retargeted to the 29-DoF G1 (30 fps CSV: root pos, root quat xyzw, 29 joint angles) | HF [`lvhaidong/LAFAN1_Retargeting_Dataset`](https://huggingface.co/datasets/lvhaidong/LAFAN1_Retargeting_Dataset), folder `g1/` | CC BY-NC-ND 4.0 (Ubisoft La Forge) | `data/lafan1_g1/*.csv` |
-| G1 description `g1_29dof_rev_1_0.urdf` + meshes (the model the clips were retargeted to) | same dataset, folder `robot_description/g1/` | BSD-3-Clause (Unitree) | `data/g1_description/` |
-
-With the container from step 1 running:
+| RP1 training model: `rp1_28dof.xml` (MJCF, capsule collision), `rp1.urdf`, `robot.yaml`, calibration, actuator constants | GitHub `Roboparty/PartyMimic` @ `7692a72` | RoboParty (vendored with the files) | `data/rp1_description/`, then vendored to `assets/rp1/` |
+| RP1 meshes (31 STLs, ~80 MB) | GitHub `Roboparty/rp1_description` @ `19081d6` | RoboParty | `data/rp1_description/meshes/` |
+| LAFAN1 30 Hz BVH mocap clips (77 selected) | official Ubisoft La Forge *First Person Lafan1 Library* release (placed by hand) | CC BY-NC-ND 4.0 | `data/lafan1_bvh/*.bvh` |
+| Retargeting building blocks: BVH reader and the LAFAN1->small-humanoid IK mapping template | GitHub [`YanjieZe/GMR`](https://github.com/YanjieZe/GMR), checked out as `../GMR` | MIT | read at run time only; **GMR's own dependencies are not needed** |
 
 ```bash
-tools/download_data.sh
+tools/download_rp1.sh                          # model description + meshes, vendored into assets/rp1/
+git clone https://github.com/YanjieZe/GMR.git ../GMR
+mkdir -p data/lafan1_bvh                       # copy the original 30 Hz LAFAN1 BVHs here
+GMR_DIR=../GMR OPENBLAS_NUM_THREADS=1 python tools/retarget_rp1.py --workers 8
+python tools/mjcf_to_usd.py --robot rp1        # offline USD conversion for Isaac Lab spawning
+python tools/download_ground.sh                # caches the ground plane once (avoids an S3 stall)
+python tools/test_env.py --robot rp1           # torch FK vs simulator, should agree to ~1e-6
 ```
 
-This also caches Isaac Lab's official ground plane and textures in `data/ground/`.
-For existing datasets, run `bash tools/download_ground.sh` once. This avoids a startup
-stall in OmniClient's S3 download. No Docker rebuild is needed.
-
-It downloads both, then converts the robot inside the container:
-`tools/urdf_to_mjcf.py` compiles the URDF into `data/g1_description/g1_29dof.xml` (free-floating
-pelvis), and `tools/mjcf_to_usd.py` converts that MJCF to `data/g1_usd/g1_29dof/g1_29dof.usda`,
-which Isaac Lab spawns. The conversion is offline because the kit-less importers cannot run inside
-an Isaac Lab process (see Deviations). Expected result:
+The retargeter defaults to the BVHs in `data/lafan1_bvh/` and writes CSVs into the RP1 motion
+library the profile trains on (`data/lafan1_rp1/`); `--source`/`--dest` override both. Without
+`GMR_DIR` it looks for a GMR checkout beside this repository and exits with advice if that is not
+one. The USD conversion must run offline because the kit-less importers cannot run inside an Isaac
+Lab process (see Deviations). Expected result:
 
 ```
 data/
-├── lafan1_g1/                  40 CSVs (dance, fallAndGetUp, fight, jumps, run, sprint, walk)
-├── g1_description/
-│   ├── g1_29dof_rev_1_0.urdf
-│   ├── g1_29dof.xml            generated MJCF
-│   └── meshes/*.STL            38 meshes
-└── g1_usd/g1_29dof/            generated USD (+ payloads/)
+├── lafan1_bvh/                 77 source BVHs (30 fps)
+├── lafan1_rp1/                 77 retargeted CSVs — 496,595 frames (4.60 h), 35 columns:
+│                               base xyz, base quat xyzw, 28 joint angles (MJCF tree order)
+├── rp1_description/
+│   ├── rp1.urdf  rp1_28dof.xml  robot.yaml  calibration  constants
+│   └── meshes/*.STL              31 meshes
+└── rp1_usd/rp1_28dof/            generated USD (+ payloads/)
 ```
 
-Check: `ls data/lafan1_g1 | wc -l` prints `40`, and the clips total 264,705 frames at 30 fps
-(2.45 h). `tools/test_env.py` checks the converted robot against the reference motions (FK vs.
-simulator should agree to ~1e-6):
-
-```bash
-docker exec supermimic python tools/test_env.py
-```
+`tools/download_rp1.sh` ends by vendoring the model description into the project: `assets/rp1/`
+holds the MJCF, URDF, robot yaml, calibration, constants and license, and its `meshes` entry is a
+*symlink* to the STL folder in `data/` (meshes stay out of git). `supermimic/rp1.py` and the RP1
+tools read `assets/rp1/` first and fall back to `data/rp1_description/`, so a checkout carries its
+robot model. `tools/sync_robot_assets.py --robot rp1` repairs it, `--check` only reports drift.
 
 ## Usage
 
-Every entry point takes `--robot` (`g1`, `rp1`; the names come from `supermimic/robot_registry.py`),
-and each robot has its own checkpoints, motion library (`data/lafan1_<robot>/`) and assets
-(`data/<robot>_description/`, `data/<robot>_usd/`). Passing a checkpoint trained on another robot now
+Every entry point takes `--robot` (the names come from `supermimic/robot_registry.py`), and each
+robot has its own checkpoints, motion library (`data/lafan1_<robot>/`) and assets
+(`data/<robot>_description/`, `data/<robot>_usd/`). Passing a checkpoint trained on another robot
 fails with that advice instead of a tensor-shape error.
 
 ```bash
-CPUS=0-23 ./run_train.sh lafan1_main --robot g1   # training in tmux session 'lafan1_main' (optional CPU pinning)
-docker exec -it supermimic tmux attach -t lafan1_main
-docker exec supermimic tmux new -d -s eval_main "cd ${SUPERMIMIC_WORKSPACE:-/workspace/supermimic} && python supermimic/evaluate.py --robot g1 --run_dir logs/lafan1_main --watch"
-docker exec supermimic python tools/plot.py logs/lafan1_main --out results/success_curve.png   # robot and clip count from logs/<run>/args.json
-docker exec supermimic python supermimic/evaluate.py --robot g1 --run_dir logs/lafan1_main --ckpt logs/lafan1_main/ckpt_014000.pt --record traj.npz
-docker exec supermimic python tools/render.py traj.npz out.mp4 --clips dance2_subject1 --seconds 10   # --robot defaults to the npz
-docker exec supermimic python tools/sim2sim_newton.py --robot g1 --ckpt logs/lafan1_main/ckpt_014000.pt --headless
-docker exec supermimic python tools/test_env.py --robot g1    # FK vs simulator, ~1e-6
-docker exec supermimic python tools/bench.py --robot g1       # offline world-model/policy update benchmark
+python supermimic/train.py --robot rp1 --log_dir logs/rp1_lafan1_v2      # long runs: tmux
+python supermimic/evaluate.py --robot rp1 --run_dir logs/rp1_lafan1_v2 --watch           # scores every new checkpoint on all 77 clips -> eval.csv
+python supermimic/evaluate.py --robot rp1 --ckpt logs/rp1_lafan1_v2/ckpt_XXXXXX.pt --motion walk1_subject1 --visualizer newton_gl   # live playback in the Newton viewer
+python tools/plot.py logs/rp1_lafan1_v2 --out results/rp1_curve.png      # robot/clip count from logs/<run>/args.json
+python supermimic/evaluate.py --robot rp1 --ckpt "$CK" --record traj.npz               # all 77 clips, JSON metrics + recorded rollout
+python tools/render.py traj.npz out.mp4 --clips walk1_subject1 --seconds 10             # robot comes from the npz
+python tools/sim2sim_newton.py --robot rp1 --ckpt "$CK" --motion walk1_subject1 --headless   # standalone Newton, no Isaac Lab
+python tools/bench.py --robot rp1                                        # offline world-model/policy update benchmark
+python deploy/export.py --robot rp1 --ckpt "$CK" --clip walk1_subject1 --out deploy/assets/rp1_walk1
 ```
+
+`XXXXXX` is the iteration of a saved checkpoint (`train.py` writes every 2000 iterations; the eval
+watcher scores each and appends one row to `logs/<run>/eval.csv`). Start new runs in a **fresh log
+directory**: the existing `logs/rp1_lafan1` and `logs/rp1_lafan1_resume120000` runs predate the
+acceleration-only-world-model + strided-goal rebase, and this branch refuses their checkpoints with
+an explicit error (tag `legacy/pre-rebase-main` still loads them).
 
 A new robot is one module exporting the profile contract listed in `supermimic/robot_registry.py`
 (`ROBOT_CFG`, `JOINT_NAMES`, `TRACKED_BODIES`, `COM_BODY`, `motor_params`, `action_scale`,
 `default_joint_pos_list`, paths) plus an entry in its `PROFILES`; nothing else needs to change.
 
 The first iterations are slow while `torch.compile` builds its kernels (cached in `.cache/`).
-Checkpoints are written every 2000 iterations to `logs/<run>/`; the eval watcher scores each on all
-40 clips and appends to `logs/<run>/eval.csv`.
 
-### Trained checkpoint
+To resume an interrupted run, pass `--resume logs/<previous-run>/last.pt` with the original robot
+and training parameters. Use a fresh log directory to keep the interrupted run's metrics. The
+trainer restores model and optimizer states, then collects fresh transitions for its replay buffer.
+`--ckpt_every 2000 --snapshot_every 20000` refreshes the full recovery checkpoint every 2,000
+iterations and retains a numbered evaluation snapshot every 20,000. By default both intervals are
+equal.
 
-[`checkpoints/lafan1_g1_it10000.pt`](checkpoints/lafan1_g1_it10000.pt) (71 MB) is the iteration-10000
-checkpoint of the 2026-11-11 run (policy and world model): normalized return **0.842**, **0/40 failed
-clips**. Evaluate it with:
+## Result (RP1, 77 clips, one RTX 4090)
 
-```bash
-docker exec supermimic python supermimic/evaluate.py --run_dir logs --ckpt checkpoints/lafan1_g1_it10000.pt
-```
-
-Checkpoints trained before 2026-11-11 (including community weights for the earlier version) do not
-load with the current code: the observation and goal sizes changed.
-
-## Result (LAFAN1, 40 clips, one RTX PRO 6000 Blackwell)
-
-Evaluation return **0.842 with 0/40 failed clips at 0.95 h of training** (iteration 10000; paper: 0.82
-at 1.2 h on an H100). The earlier version (v1, 2026-10-21) reached 0.82 at 1.11 h and 0/40 at 1.31 h.
-Times exclude the checkpoint evaluations, which ran on the same GPU during training (8 and 11 minutes
-deducted; method in the figure footnote and `tools/plot.py`). Including them: 1.05 h for v2; 1.24 h and
-1.47 h for v1.
-
-![success curve](results/success_curve.png)
+The RP1 training history on this machine (`logs/rp1_lafan1` + `logs/rp1_lafan1_resume120000`, two
+segments, 320,000 iterations) predates the strided-goal rebase, so its checkpoints do not load on
+the current branch and no post-rebase evaluation table exists yet — a fresh run produces
+`eval.csv` per checkpoint automatically. The strongest verified pre-rebase datapoint: checkpoint
+`026000` tracked **all 12 walking clips from frame zero** (ad-hoc eval via `--motion_dir` subsets;
+same protocol as `evaluate.py`). The RP1 profile uses 28 actions, tracks 14 bodies and shares every
+hyperparameter with the paper comparison; each robot needs its own checkpoints.
 
 ## Implementation (paper section -> file)
 
-* G1 29-DoF, BeyondMimic actuators (10 Hz natural frequency, damping ratio 2, motor armatures,
-  action scale 0.25·τmax/Kp) — `supermimic/robot.py`.
+* RoboParty RP1 (28 DoF): PD gains, armatures and the standing pose loaded from PartyMimic,
+  capsule-collision MJCF, root body `base_link`, CoM body `waist_yaw_link`, action scale
+  0.25·τmax/Kp per joint, 14 tracked bodies — `supermimic/rp1.py` (profile contract:
+  `supermimic/robot_registry.py`).
 * Reference library: 30 -> 50 Hz resampling, finite-difference velocities, FK of 14 tracked bodies,
   1 s bins — `supermimic/motion.py`, differentiable torch FK `supermimic/kinematics.py`
   (matches the simulator's link poses/velocities to 1e-6).
@@ -204,12 +203,15 @@ deducted; method in the figure footnote and `tools/plot.py`). Including them: 1.
   iterations, grad clip 1.0 (+ element-wise 0.1 for the policy), γ=0.99.
 * Evaluation (App. F.1): each clip once from its first frame, friction 1.0, no DR/noise,
   deterministic policy; failure = training termination — `supermimic/evaluate.py`.
+* Retargeting (human BVH -> robot CSV): per-link scaling, warm-started damped least squares
+  against the RP1 MJCF, per-clip ground estimate and collision-height correction; the method is
+  documented with the chapter courseware and in `tools/retarget_rp1.py`.
 
 ## Deviations / choices not specified by the paper
 
-* **Self-collisions disabled** in the simulator (speed); robot–ground contacts use the URDF's
-  convex mesh hulls and foot spheres.
-* **bf16 autocast for MLP matmuls** (paper: TF32). On this RTX PRO 6000 it is 24 % faster; all
+* **Self-collisions disabled** in the simulator (speed); robot–ground contacts use the collision
+  primitives shipped with the model (RP1: capsules).
+* **bf16 autocast for MLP matmuls** (paper: TF32); all
   state integration, FK and rewards stay fp32.
 * Reward, observation and termination heads are **analytic** (allowed by §3.2); termination in
   imagination is a sigmoid-softened version of the hard thresholds.
@@ -233,12 +235,18 @@ deducted; method in the figure footnote and `tools/plot.py`). Including them: 1.
 ## Changes
 
 **2026-11-11** — after comparing with the official release (`HybridRobotics/supermimic`), adopted what
-looked sound and verified it on the same 40-clip LAFAN1 run (figure above): acceleration-only world
+looked sound and verified it on the 40-clip reference run (archived figures in `results/`): acceleration-only world
 model with analytic integration and a nominal-error-weighted loss (root velocities also supervised);
 strided goal window (~0.9 s lookahead instead of 0.2 s) with the robot-relative reference orientation
 per frame; LayerNorm + GELU in all networks; critic values clamped to the maximum attainable return;
 optional `--optimizer muon` (off by default, untested). Result: 0/40 failed clips at 0.95 h instead of 1.31 h,
 return 0.842 instead of 0.829. One run per version, so the size of the gain is indicative only.
+
+**2026-12-01** — this working copy rebased onto upstream `2a26b2f` (the strided-goal protocol above)
+and RoboParty RP1 became the primary robot documented here: LAFAN1->RP1 retargeting, per-robot
+profiles and vendored model assets (`assets/rp1/`), multi-run plotting. Checkpoints from the
+pre-rebase runs are refused with an explicit error instead of being silently mis-shaped; they stay
+reachable on the tag `legacy/pre-rebase-main`.
 
 ## Attribution and licenses
 
@@ -247,9 +255,16 @@ return 0.842 instead of 0.829. One run per version, so the size of the gain is i
   CoRL 2026, arXiv:2610.28480. This code is an independent re-implementation, not affiliated with
   the authors.
 * Isaac Lab (BSD-3-Clause), Newton and MuJoCo-Warp (Apache-2.0) are used unmodified.
-* LAFAN1 motions (Ubisoft La Forge): CC BY-NC-ND 4.0; G1 retargets and description by Unitree
-  (BSD-3-Clause). The motion data is not redistributed here; the demo GIF shows the
-  reference motions for illustration only and is not covered by this repository's MIT license.
+* LAFAN1 motions (Ubisoft La Forge): CC BY-NC-ND 4.0. The RP1 CSVs are derived from the original
+  Ubisoft BVH clips and inherit the same non-commercial license; neither BVHs nor retargeted CSVs
+  are redistributed here.
+* RP1 model description and meshes: RoboParty (repositories `PartyMimic` and `rp1_description`),
+  vendored into `assets/rp1/` under the shipped license.
+* Retargeting reads code and the IK mapping template from [GMR](https://github.com/YanjieZe/GMR)
+  (MIT); only the LAFAN1 BVH utilities and the mapping configuration are used, GMR's Python
+  dependencies are not required.
+* The archived demo GIF shows the reference motions for illustration only and is not covered by
+  this repository's MIT license.
 
 ## License
 
@@ -257,63 +272,13 @@ The code in this repository is released under the [MIT License](LICENSE).
 
 Copyright (c) 2026 ETH Zurich, Chong Zhang.
 
-### RoboParty RP1 (28 DoF)
+### On-robot deployment notes (RP1)
 
-Train on the local RP1 LAFAN1 library with the SuperMimic Python environment and a CUDA GPU. Start new
-runs in a **fresh log directory**: the existing `logs/rp1_lafan1` and `logs/rp1_lafan1_resume120000` runs
-predate the acceleration-only-world-model + strided-goal rebase, and this branch refuses their checkpoints
-with an explicit error. They stay reachable on the `legacy/pre-rebase-main` tag — on that branch, checkpoint
-`026000` of `rp1_lafan1` tracked all 12 walking clips from frame zero.
+`deploy/export.py --robot rp1` writes the ONNX policy and per-clip motion files (obs 90, goal 710,
+28 actions; the goal is rebuilt per step from the IMU rotation, so exported npz files carry
+`goal_static`/`goal_window_R`, not a static goal array). Running on RP1 hardware needs a RoboParty
+low-level controller port — the SDK bring-up described in `deploy/README.md` targets the earlier
+reference robot.
 
-```bash
-python supermimic/train.py --robot rp1 --log_dir logs/rp1_lafan1_v2
-python supermimic/evaluate.py --robot rp1 --run_dir logs/rp1_lafan1_v2 --watch
-```
-
-To watch one clip live during the eval rollout, attach the Newton viewer (works like the G1 flow; `XXXXXX`
-is the iteration of a saved checkpoint of this run):
-
-```bash
-python supermimic/evaluate.py --robot rp1 --ckpt logs/rp1_lafan1_v2/ckpt_XXXXXX.pt --motion walk1_subject1 --visualizer newton_gl
-```
-
-Everything else takes the same flag; `data/lafan1_rp1` holds 77 clips, so an eval pass is `--run_dir`
-(or `--motion_dir` with a directory of selected CSVs for a subset):
-
-```bash
-CK=logs/rp1_lafan1_v2/ckpt_XXXXXX.pt
-python supermimic/evaluate.py --robot rp1 --ckpt "$CK"                      # all 77 clips, JSON metrics
-python tools/sim2sim_newton.py --robot rp1 --ckpt "$CK" --motion walk1_subject1    # standalone Newton, no Isaac Lab
-python tools/test_env.py --robot rp1                                        # FK vs simulator
-python deploy/export.py --robot rp1 --ckpt "$CK" --clip walk1_subject1 --out deploy/assets/rp1_walk1
-```
-
-`deploy/export.py` writes the RP1 ONNX and motion files (obs 90, goal 710, 28 actions), but
-`deploy/deploy_g1.py` speaks the Unitree SDK and is G1-only: running RP1 hardware needs its own
-low-level controller.
-
-To resume an interrupted run, pass `--resume logs/<previous-run>/last.pt` with the original robot and training parameters. Use a fresh log directory to keep the interrupted run's metrics. The trainer restores model and optimizer states, then collects fresh transitions for its replay buffer. `--ckpt_every 2000 --snapshot_every 20000` refreshes the full recovery checkpoint every 2,000 iterations and retains a numbered evaluation snapshot every 20,000. By default both intervals are equal.
-
-The RP1 profile loads the capsule-collision model, PD gains and standing pose from PartyMimic. It uses 28 actions and tracks 14 bodies. The default G1 profile uses 29 actions. Each robot needs its own checkpoints.
-
-To recreate the RP1 assets and motion library from the original 30 Hz BVHs in `data/lafan1_bvh/`, run the following from the repository root. Run the USD conversion in the SuperMimic environment and the retargeter in an environment with MuJoCo, NumPy and SciPy.
-
-```bash
-tools/download_rp1.sh
-python tools/mjcf_to_usd.py --robot rp1
-GMR_DIR=/path/to/GMR OPENBLAS_NUM_THREADS=1 python tools/retarget_rp1.py --workers 8   # or --gmr /path/to/GMR
-```
-
-The retargeter defaults to the BVHs in `data/lafan1_bvh/` and writes CSVs to the RP1 motion library the
-profile trains on (`data/lafan1_rp1/`); `--source`/`--dest` override both. Without `GMR_DIR` it looks for a
-GMR checkout beside this repository and exits with advice if that is not one.
-
-`tools/download_rp1.sh` ends by vendoring the model description into the project: `rp1_28dof.xml`,
-`rp1.urdf`, `robot.yaml`, `r2r_calibration_g1.yaml`, `rp1_constants.py` and the RoboParty license are
-copied to `assets/rp1/`, and its `meshes` entry is a *symlink* to the 80 MB STL folder in `data/` (meshes
-stay out of git). `supermimic/rp1.py` and the RP1 tools read `assets/rp1/` first and fall back to
-`data/rp1_description/`, so a checkout carries its robot model. `tools/sync_robot_assets.py --robot rp1`
-repairs it, `--check` only reports drift, and `--robot g1` vendors G1 the same way. The generated USD
-stays in `data/rp1_usd/` (`tools/mjcf_to_usd.py --robot rp1`).
-
-`tools/retarget_rp1.py` uses GMR's LAFAN1 BVH reader, coordinate transform, bone scales and orientation offsets. It maps the pelvis, torso and distal wrists to RP1 frames and solves position and orientation targets with warm-started damped least squares against the RP1 MJCF. A per-clip ground estimate and collision-height correction align the reference to the floor. Each CSV in `data/lafan1_rp1/` stores base XYZ in metres, base quaternion XYZW and 28 joint angles in radians in MJCF tree order. The training loader resamples these motions to 50 Hz.
+The RP1 profile loads the capsule-collision model, PD gains and standing pose from PartyMimic. It
+uses 28 actions and tracks 14 bodies. Each robot needs its own checkpoints.
