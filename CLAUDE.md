@@ -21,7 +21,6 @@ Every entry point takes `--robot` (`rp1` is the only profile on this branch; `su
 has its own checkpoints, clips (`data/lafan1_<robot>/`: 77 for RP1) and assets.
 
 ```bash
-python tools/test_env.py --robot <robot>                       # sanity check: torch FK vs simulator (~1e-6)
 python tools/bench.py --robot <robot>                          # offline world-model/policy update benchmark
 CPUS=0-23 ./run_train.sh <run> --robot <robot>                 # train in a detached tmux session <run>; extra args go to train.py
 tmux attach -t <run>                                           # watch a training run
@@ -37,7 +36,9 @@ Sim-to-sim in standalone Newton (no Isaac Lab import; same conda env, same metri
 
 Deployment (`deploy/`, export side only): `python deploy/export.py --robot rp1 --ckpt logs/<run>/ckpt_XXXXXX.pt --clip walk1_subject1 --out deploy/assets/rp1_walk1` (supermimic env) writes `policy.onnx` (fp32) + motion/trace npz. `deploy/README.md` documents the artifact protocol (obs 90, goal 710, 28 actions; `goal_static`/`goal_window_R`, the goal rebuilt per step from the IMU) and the controller checklist — the RP1 hardware loop (RoboParty low-level SDK) is still to be ported; the SDK controller and trace-replay verifier for the first reproduction robot were removed with its profile and live in git history.
 
-There is no pytest suite: `tools/test_env.py` and the `tools/test_*.py` units are the checks, run directly. All `train.py` hyperparameters are argparse flags at the top of `supermimic/train.py`.
+There is no test suite (the old `tools/test_*.py` sanity units were removed; the real checks are the
+sim runs themselves — `tools/sim2sim_newton.py --headless` or a short `evaluate.py` run). All
+`train.py` hyperparameters are argparse flags at the top of `supermimic/train.py`.
 
 ## Architecture
 

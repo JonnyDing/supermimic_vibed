@@ -34,7 +34,7 @@ Progress and timestamps: [MILESTONES.md](MILESTONES.md).
 | `data/` | not tracked; motions and generated conversions only: `lafan1_rp1/` (retargeted 30 fps CSVs — the training library), `lafan1_bvh/` (original LAFAN1 BVHs), `rp1_usd/` (generated USD), `ground/` (Isaac ground-plane cache). No robot model files live here |
 | `assets/` | the single home for robot model files: `assets/rp1/` holds the tracked MJCF, URDF, calibration, constants and license, plus `meshes/` with the 31 STLs fetched by `tools/download_rp1.sh` (too big for git, ignored) |
 | `supermimic/` | implementation (see below) |
-| `tools/` | setup, asset conversion and syncing, ground-plane cache, tests, benchmark, retargeting, plotting, rendering, failure analysis |
+| `tools/` | setup, asset conversion, ground-plane cache, benchmark, retargeting, plotting, rendering, failure analysis |
 | `deploy/` | ONNX export and hardware bring-up (`deploy/README.md`); exported artifacts go to the untracked `deploy/assets/` |
 | `logs/<run>/` | not tracked: `train_log.csv`, `eval.csv`, checkpoints, stdout |
 | `results/` | not tracked; created by `tools/plot.py` / `tools/render.py` output paths |
@@ -95,7 +95,6 @@ mkdir -p data/lafan1_bvh                       # copy the original 30 Hz LAFAN1 
 GMR_DIR=../GMR OPENBLAS_NUM_THREADS=1 python tools/retarget_rp1.py --workers 8
 python tools/mjcf_to_usd.py --robot rp1        # offline USD conversion for Isaac Lab spawning
 python tools/download_ground.sh                # caches the ground plane once (avoids an S3 stall)
-python tools/test_env.py --robot rp1           # torch FK vs simulator, should agree to ~1e-6
 ```
 
 The retargeter defaults to the BVHs in `data/lafan1_bvh/` and writes CSVs into the RP1 motion
