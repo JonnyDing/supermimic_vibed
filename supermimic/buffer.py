@@ -4,13 +4,14 @@ from __future__ import annotations
 
 import torch
 
+from .active_robot import NUM_J
 from .dimensions import STATE_DIM, XI_DIM
 
 FIELDS = {
     "s": (STATE_DIM, torch.float32),
     "s1": (STATE_DIM, torch.float32),
-    "a": (29, torch.float32),
-    "a_prev": (29, torch.float32),
+    "a": (NUM_J, torch.float32),
+    "a_prev": (NUM_J, torch.float32),
     "xi": (XI_DIM, torch.float32),
     "r": ((), torch.float32),
     "f": ((), torch.long),

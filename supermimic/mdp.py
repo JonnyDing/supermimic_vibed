@@ -10,26 +10,26 @@ from dataclasses import dataclass
 
 import torch
 
+from .active_robot import NUM_J, TRACKED_BODIES
 from .dimensions import STATE_DIM, XI_DIM
-from .kinematics import G1Kinematics
+from .kinematics import RobotKinematics
 from .motion import CONTROL_DT, MotionLib
 from .rotations import mat_to_6d, quat_to_mat, mat_to_quat, rot_angle_sq, yaw_mat
 
-OBS_DIM = 29 + 29 + 3 + 3 + 29
-NUM_J = 29
+OBS_DIM = 3 * NUM_J + 6
 
 # Table A.1 sensor noise (uniform half-widths)
 OBS_NOISE = torch.cat(
     (
-        torch.full((29,), 0.01),
-        torch.full((29,), 0.5),
+        torch.full((NUM_J,), 0.01),
+        torch.full((NUM_J,), 0.5),
         torch.full((3,), 0.2),
         torch.full((3,), 0.05),
-        torch.zeros(29),
+        torch.zeros(NUM_J),
     )
 )
 # normalization of the obs before the policy (qd and angular velocity are large)
-OBS_SCALE = torch.cat((torch.ones(29), torch.full((29,), 0.1), torch.full((3,), 0.25), torch.ones(3), torch.ones(29)))
+OBS_SCALE = torch.cat((torch.ones(NUM_J), torch.full((29,), 0.1), torch.full((3,), 0.25), torch.ones(3), torch.ones(NUM_J)))
 MAX_STEP_REWARD = (4 * 1.0 + 2 * 0.5) * CONTROL_DT
 
 
@@ -54,7 +54,7 @@ def flatten_state(S) -> torch.Tensor:
 
 
 def unflatten_state(x: torch.Tensor):
-    return x[..., 0:3], quat_to_mat(x[..., 3:7]), x[..., 7:10], x[..., 10:13], x[..., 13:42], x[..., 42:71]
+    return x[..., 0:3], quat_to_mat(x[..., 3:7]), x[..., 7:10], x[..., 10:13], x[..., 13:13 + NUM_J], x[..., 13 + NUM_J:]
 
 
 def invariant_features(S) -> torch.Tensor:
@@ -75,11 +75,11 @@ def invariant_features(S) -> torch.Tensor:
     )
 
 
-INV_DIM = 1 + 6 + 3 + 3 + 29 + 29
+INV_DIM = 13 + 2 * NUM_J
 
 
 class MDP:
-    def __init__(self, kin: G1Kinematics, motion: MotionLib, default_q: torch.Tensor, cfg: RewardCfg = RewardCfg()):
+    def __init__(self, kin: RobotKinematics, motion: MotionLib, default_q: torch.Tensor, cfg: RewardCfg = RewardCfg()):
         self.kin, self.motion, self.cfg = kin, motion, cfg
         self.default_q = default_q
         mid, half = (kin.q_lo + kin.q_hi) / 2, (kin.q_hi - kin.q_lo) / 2
@@ -93,7 +93,7 @@ class MDP:
         """Noise-free proprioceptive observation (the reference-relative orientation lives in the goal)."""
         p, R, v, w, q, qd = S
         Rt = R.transpose(-1, -2)
-        dq0 = xi[..., 1:30]
+        dq0 = xi[..., 1:1 + NUM_J]
         g_b = -R[..., 2, :]  # R^T (0,0,-1)
         return torch.cat((q - self.default_q - dq0, qd, (Rt @ w.unsqueeze(-1)).squeeze(-1), g_b, a_prev), -1)
 
@@ -171,8 +171,8 @@ class MDP:
         return torch.cat((invariant_features(S), m.q[f] - q, e_body, e_root, xi_n, wm_goal), -1)
 
 
-CRITIC_EXTRA = 29 + 14 * 3 + 3 + XI_DIM  # plus INV_DIM and WM_GOAL_DIM
+CRITIC_EXTRA = NUM_J + len(TRACKED_BODIES) * 3 + 3 + XI_DIM  # plus INV_DIM and WM_GOAL_DIM
 
 
 def normalize_xi(xi: torch.Tensor) -> torch.Tensor:
-    return torch.cat(((xi[..., :1] - 0.75) / 0.45, xi[..., 1:30] / 0.01, xi[..., 30:33] / 0.05), -1)
+    return torch.cat(((xi[..., :1] - 0.75) / 0.45, xi[..., 1:1 + NUM_J] / 0.01, xi[..., 1 + NUM_J:] / 0.05), -1)
